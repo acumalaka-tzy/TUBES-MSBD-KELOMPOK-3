@@ -20,6 +20,12 @@ export const PROTECTED_ROUTES: RoutePermission[] = [
     loginRedirect: "/login?redirect=/cashier",
     unauthorizedRedirect: "/unauthorized",
   },
+  {
+    pathPrefix: "/account",
+    allowedRoles: ["CUSTOMER", "CASHIER", "ADMIN"],
+    loginRedirect: "/login?redirect=/account",
+    unauthorizedRedirect: "/login",
+  },
 ];
 
 /**
@@ -74,7 +80,7 @@ export function evaluatePathAccess(
     }
   }
 
-  // Admin & Kasir yang masih aktif login dikunci di dashboard masing-masing (tidak bisa membuka halaman user)
+  // Admin dan Kasir yang masih aktif login dikunci di dashboard masing-masing
   if ((userRole === "ADMIN" || userRole === "CASHIER") && isCustomerFacingPath(pathname)) {
     return {
       isProtected: true,

@@ -14,7 +14,7 @@ export interface RegisterUserInput {
 /**
  * Validasi password apakah cocok dengan hash (mendukung bcrypt asli dan placeholder prisma/seed.ts)
  */
-async function verifyUserPassword(password: string, hash: string | null | undefined): Promise<boolean> {
+export async function verifyUserPassword(password: string, hash: string | null | undefined): Promise<boolean> {
   if (!hash) return false;
 
   // Placeholder non-bcrypt dari prisma/seed.ts sebelum diubah admin
@@ -46,9 +46,14 @@ export async function findUserByIdentifier(identifier: string): Promise<MockUser
   try {
     const user = await prisma.user.findFirst({
       where: {
-        OR: [
-          { email: cleanId },
-          { phone: identifier.trim() },
+        AND: [
+          { deleted_at: null },
+          {
+            OR: [
+              { email: cleanId },
+              { phone: identifier.trim() },
+            ],
+          },
         ],
       },
     });
@@ -62,6 +67,7 @@ export async function findUserByIdentifier(identifier: string): Promise<MockUser
         password_hash: user.password_hash || "",
         role: user.role as UserRole,
         is_active: user.is_active,
+        deleted_at: user.deleted_at,
       };
     }
   } catch (error) {
@@ -70,6 +76,7 @@ export async function findUserByIdentifier(identifier: string): Promise<MockUser
 
   // 2. Fallback memory users
   for (const user of memoryUsers.values()) {
+    if (user.deleted_at) continue;
     if (
       user.email?.toLowerCase() === cleanId ||
       user.phone === identifier.trim()
@@ -226,7 +233,7 @@ export async function getUserById(userId: string): Promise<AuthUser | null> {
       where: { id: userId },
     });
 
-    if (user) {
+    if (user && !user.deleted_at) {
       return {
         id: user.id,
         name: user.name,
@@ -241,7 +248,7 @@ export async function getUserById(userId: string): Promise<AuthUser | null> {
   }
 
   const memoryRecord = memoryUsers.get(userId);
-  if (memoryRecord) {
+  if (memoryRecord && !memoryRecord.deleted_at) {
     return {
       id: memoryRecord.id,
       name: memoryRecord.name,
@@ -253,5 +260,80 @@ export async function getUserById(userId: string): Promise<AuthUser | null> {
   }
 
   return null;
+}
+
+/**
+ * Ambil data user lengkap termasuk password_hash (internal auth only)
+ */
+export async function getUserRecordById(userId: string): Promise<MockUserRecord | null> {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+    if (user && !user.deleted_at) {
+      return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        password_hash: user.password_hash || "",
+        role: user.role as UserRole,
+        is_active: user.is_active,
+        deleted_at: user.deleted_at,
+      };
+    }
+  } catch {
+    // Fallback ke memory
+  }
+
+  const mem = memoryUsers.get(userId);
+  if (mem && !mem.deleted_at) {
+    return mem;
+  }
+  return null;
+}
+
+/**
+ * Perbarui password user dengan hash bcrypt yang aman pada DB dan memory store
+ */
+export async function updateUserPasswordHash(
+  userId: string,
+  newPlainPassword: string
+): Promise<{ success: boolean; error?: string }> {
+  if (!newPlainPassword || newPlainPassword.length < 6) {
+    return { success: false, error: "Password baru minimal terdiri dari 6 karakter." };
+  }
+
+  const newHash = await hashPassword(newPlainPassword);
+  let updated = false;
+
+  try {
+    const existing = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+    if (existing) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: { password_hash: newHash },
+      });
+      updated = true;
+    }
+  } catch {
+    // Fallback ke memory store bila DB belum terhubung
+  }
+
+  const memRec = memoryUsers.get(userId);
+  if (memRec) {
+    memRec.password_hash = newHash;
+    memoryUsers.set(userId, memRec);
+    updated = true;
+  }
+
+  if (!updated) {
+    return { success: false, error: "Akun pengguna tidak ditemukan." };
+  }
+
+  return { success: true };
 }
 

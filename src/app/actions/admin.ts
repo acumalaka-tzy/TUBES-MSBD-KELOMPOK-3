@@ -1337,7 +1337,7 @@ export async function adjustStockAction(input: z.infer<typeof AdjustStockSchema>
 }
 
 /* ----------------------------------------------------------------------------
- * 4. Pengaturan Toko (Master Toggle Buka/Tutup & Pajak PB1)
+ * 4. Pengaturan Toko (Master Toggle Buka/Tutup & Profil Operasional)
  * ------------------------------------------------------------------------- */
 
 const StoreSettingsSchema = z.object({
@@ -1346,11 +1346,6 @@ const StoreSettingsSchema = z.object({
   phoneWhatsapp: z.string().trim().min(6, "Nomor WhatsApp minimal 6 digit.").max(20),
   openingHours: z.string().trim().min(3, "Jam operasional wajib diisi.").max(100),
   isWebOrderingOpen: z.boolean(),
-  taxEnabled: z.boolean(),
-  taxPercentage: z.coerce
-    .number()
-    .min(0, "Persentase pajak minimal 0%.")
-    .max(100, "Persentase pajak maksimal 100%."),
   digitalExpiryMinutes: z.coerce.number().int().min(5).max(120).default(15),
   cashExpiryMinutes: z.coerce.number().int().min(5).max(240).default(30),
   receiptFooterNote: z.string().trim().max(500).default(""),
@@ -1390,8 +1385,6 @@ export async function toggleWebOrderingAction(isOpen: boolean, reason?: string):
             phone_whatsapp: mem.phone_whatsapp,
             opening_hours: mem.opening_hours,
             is_web_ordering_open: isOpen,
-            tax_enabled: mem.tax_enabled,
-            tax_percentage: mem.tax_percentage,
             digital_expiry_minutes: mem.digital_expiry_minutes,
             cash_expiry_minutes: mem.cash_expiry_minutes,
             receipt_footer_note: mem.receipt_footer_note,
@@ -1460,7 +1453,7 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
     }
 
     const d = parsed.data;
-    const cleanReason = d.reason?.trim() || "Pembaruan pengaturan operasional restoran & pajak oleh Admin";
+    const cleanReason = d.reason?.trim() || "Pembaruan pengaturan operasional restoran oleh Admin";
 
     if (await isDatabaseReady()) {
       const current = await withTimeout(
@@ -1474,8 +1467,6 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
         ? {
             restaurant_name: current.restaurant_name,
             is_web_ordering_open: current.is_web_ordering_open,
-            tax_enabled: current.tax_enabled,
-            tax_percentage: Number(current.tax_percentage),
             opening_hours: current.opening_hours,
           }
         : null;
@@ -1489,8 +1480,6 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
             phone_whatsapp: d.phoneWhatsapp,
             opening_hours: d.openingHours,
             is_web_ordering_open: d.isWebOrderingOpen,
-            tax_enabled: d.taxEnabled,
-            tax_percentage: d.taxPercentage,
             digital_expiry_minutes: d.digitalExpiryMinutes,
             cash_expiry_minutes: d.cashExpiryMinutes,
             receipt_footer_note: d.receiptFooterNote || null,
@@ -1503,8 +1492,6 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
             phone_whatsapp: d.phoneWhatsapp,
             opening_hours: d.openingHours,
             is_web_ordering_open: d.isWebOrderingOpen,
-            tax_enabled: d.taxEnabled,
-            tax_percentage: d.taxPercentage,
             digital_expiry_minutes: d.digitalExpiryMinutes,
             cash_expiry_minutes: d.cashExpiryMinutes,
             receipt_footer_note: d.receiptFooterNote || null,
@@ -1525,23 +1512,19 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
         newData: {
           restaurant_name: d.restaurantName,
           is_web_ordering_open: d.isWebOrderingOpen,
-          tax_enabled: d.taxEnabled,
-          tax_percentage: d.taxPercentage,
           opening_hours: d.openingHours,
         },
         reason: cleanReason,
       });
 
       revalidateCatalogAndAdmin();
-      return { success: true, message: "Pengaturan toko dan pajak berhasil disimpan." };
+      return { success: true, message: "Pengaturan toko berhasil disimpan." };
     }
 
     const store = getMemoryStore();
     const oldSnapshot = {
       restaurant_name: store.settings.restaurant_name,
       is_web_ordering_open: store.settings.is_web_ordering_open,
-      tax_enabled: store.settings.tax_enabled,
-      tax_percentage: store.settings.tax_percentage,
       opening_hours: store.settings.opening_hours,
     };
 
@@ -1551,8 +1534,6 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
       phone_whatsapp: d.phoneWhatsapp,
       opening_hours: d.openingHours,
       is_web_ordering_open: d.isWebOrderingOpen,
-      tax_enabled: d.taxEnabled,
-      tax_percentage: d.taxPercentage,
       digital_expiry_minutes: d.digitalExpiryMinutes,
       cash_expiry_minutes: d.cashExpiryMinutes,
       receipt_footer_note: d.receiptFooterNote,
@@ -1570,15 +1551,13 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
       newData: {
         restaurant_name: d.restaurantName,
         is_web_ordering_open: d.isWebOrderingOpen,
-        tax_enabled: d.taxEnabled,
-        tax_percentage: d.taxPercentage,
         opening_hours: d.openingHours,
       },
       reason: cleanReason,
     });
 
     revalidateCatalogAndAdmin();
-    return { success: true, message: "Pengaturan toko dan pajak berhasil disimpan." };
+    return { success: true, message: "Pengaturan toko berhasil disimpan." };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Gagal menyimpan pengaturan toko.") };
   }
@@ -2332,6 +2311,14 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
     const cleanPhone = d.phone.trim();
     const hashedPassword = await hashPassword(d.password);
 
+    // Aturan Bisnis & Database: Sistem HANYA boleh memiliki satu akun ADMIN yang aktif
+    if (d.role === "ADMIN") {
+      return {
+        success: false,
+        error: "Aturan Sistem: Hanya diperbolehkan satu akun Administrator aktif. Tidak dapat menambahkan akun Admin baru.",
+      };
+    }
+
     if (await isDatabaseReady()) {
       try {
         // Cek duplikasi email atau nomor telepon
@@ -2400,7 +2387,7 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
         });
 
         safeRevalidate("/admin");
-        return { success: true, message: `Akun staf ${d.role === "ADMIN" ? "Admin" : "Kasir"} "${createdUser.name}" berhasil dibuat.` };
+        return { success: true, message: `Akun staf ${d.role} "${createdUser.name}" berhasil dibuat.` };
       } catch (err) {
         invalidateDatabaseCheck();
         console.warn("Prisma error createStaff, fallback ke in-memory:", err);
@@ -2446,7 +2433,7 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
     });
 
     safeRevalidate("/admin");
-    return { success: true, message: `Akun staf ${d.role === "ADMIN" ? "Admin" : "Kasir"} "${mockUser.name}" berhasil dibuat.` };
+    return { success: true, message: `Akun staf ${d.role} "${mockUser.name}" berhasil dibuat.` };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Gagal membuat akun staf baru.") };
   }
@@ -2463,6 +2450,14 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
     const d = parsed.data;
     const cleanEmail = d.email && d.email.length > 0 ? d.email.toLowerCase() : null;
     const cleanPhone = d.phone.trim();
+
+    // Aturan Bisnis & Database: Tidak boleh mengubah user lain menjadi ADMIN jika sudah ada admin aktif
+    if (d.role === "ADMIN" && d.userId !== admin.sub) {
+      return {
+        success: false,
+        error: "Aturan Sistem: Hanya diperbolehkan satu akun Administrator aktif. Pengguna lain tidak dapat diubah menjadi ADMIN.",
+      };
+    }
 
     if (await isDatabaseReady()) {
       try {
@@ -2745,11 +2740,15 @@ export async function deleteStaffAction(userId: string): Promise<ActionResult> {
         );
         if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
 
-        // Soft-deactivate agar tidak merusak data relasi transaksi/audit
+        // Soft-delete: Tandai deleted_at dan is_active=false agar riwayat transaksi/audit terjaga
+        const now = new Date();
         await withTimeout(
           prisma.user.update({
             where: { id: userId },
-            data: { is_active: false },
+            data: {
+              is_active: false,
+              deleted_at: now,
+            },
           }),
           ACTION_TIMEOUT_MS,
         );
@@ -2757,6 +2756,7 @@ export async function deleteStaffAction(userId: string): Promise<ActionResult> {
         const memRecord = memoryUsers.get(userId);
         if (memRecord) {
           memRecord.is_active = false;
+          memRecord.deleted_at = now;
         }
 
         await recordAuditLog({
@@ -2765,14 +2765,14 @@ export async function deleteStaffAction(userId: string): Promise<ActionResult> {
           actorRole: admin.role,
           entityName: "users",
           entityId: userId,
-          action: "DEACTIVATE_STAFF",
-          oldData: { is_active: prev.is_active },
-          newData: { is_active: false },
-          reason: "Akun staf dinonaktifkan permanen oleh Administrator",
+          action: "SOFT_DELETE_USER",
+          oldData: { is_active: prev.is_active, deleted_at: null },
+          newData: { is_active: false, deleted_at: now.toISOString() },
+          reason: "Akun pengguna dinonaktifkan permanen menggunakan mekanisme Soft Delete",
         });
 
         safeRevalidate("/admin");
-        return { success: true, message: `Akun staf "${prev.name}" berhasil dinonaktifkan.` };
+        return { success: true, message: `Akun staf "${prev.name}" berhasil dihapus (Soft Delete).` };
       } catch (err) {
         invalidateDatabaseCheck();
         console.warn("Prisma error deleteStaff, fallback ke in-memory:", err);
@@ -2783,7 +2783,9 @@ export async function deleteStaffAction(userId: string): Promise<ActionResult> {
     const prev = memoryUsers.get(userId);
     if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
 
+    const now = new Date();
     prev.is_active = false;
+    prev.deleted_at = now;
 
     await recordAuditLog({
       actorId: admin.sub,
@@ -2791,14 +2793,14 @@ export async function deleteStaffAction(userId: string): Promise<ActionResult> {
       actorRole: admin.role,
       entityName: "users",
       entityId: userId,
-      action: "DEACTIVATE_STAFF",
-      oldData: { is_active: true },
-      newData: { is_active: false },
-      reason: "Akun staf dinonaktifkan permanen oleh Administrator",
+      action: "SOFT_DELETE_USER",
+      oldData: { is_active: true, deleted_at: null },
+      newData: { is_active: false, deleted_at: now.toISOString() },
+      reason: "Akun pengguna dinonaktifkan permanen menggunakan mekanisme Soft Delete",
     });
 
     safeRevalidate("/admin");
-    return { success: true, message: `Akun staf "${prev.name}" berhasil dinonaktifkan.` };
+    return { success: true, message: `Akun staf "${prev.name}" berhasil dihapus (Soft Delete).` };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Gagal menonaktifkan akun staf.") };
   }

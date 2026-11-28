@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { withDistributedTransaction } from "@/lib/db/distributed";
 import { requireRole } from "@/lib/auth/session";
 import type { AuthTokenPayload } from "@/lib/auth/jwt";
 import { getUserById } from "@/lib/auth/user-service";
@@ -17,6 +18,14 @@ import {
 import { memoryOrders } from "@/actions/helpers";
 import { cleanupExpiredOrders } from "@/actions/orders";
 import { generateOrderNumber, generateTrackingToken } from "@/lib/utils";
+import {
+  findMemoryTableByNumber,
+  generateTableSessionToken,
+  normalizeTableNumber,
+  resolveOrCreateMemoryTableSession,
+  syncDbTableSessionLifecycle,
+  syncMemoryTableSessionLifecycle,
+} from "@/lib/orders/table-session";
 import type { OrderDetailData } from "@/actions/types";
 import type {
   CashierDashboardPayload,
@@ -393,7 +402,7 @@ export async function confirmCashPaymentAction(input: {
             select: { id: true },
           });
 
-          await prisma.$transaction(async (tx) => {
+          await withDistributedTransaction(async (tx) => {
             await tx.payment.update({
               where: { id: order.payment!.id },
               data: {
@@ -597,7 +606,7 @@ export async function updateOrderStatusCashierAction(input: {
             select: { id: true },
           });
 
-          await prisma.$transaction(async (tx) => {
+          await withDistributedTransaction(async (tx) => {
             // Jika dibatalkan dan belum dibayar, kembalikan stok reservasi (RELEASE_RESERVE)
             if (
               nextStatus === "CANCELLED" &&
@@ -645,24 +654,14 @@ export async function updateOrderStatusCashierAction(input: {
               data: { status: nextStatus },
             });
 
-            // Jika pesanan COMPLETED atau CANCELLED dan meja perlu dikosongkan
+            // Sinkronkan sesi meja: hanya tutup sesi & kosongkan meja bila seluruh bill pada sesi selesai/batal
             if (
               order.table_id &&
               (input.releaseTable || nextStatus === "COMPLETED" || nextStatus === "CANCELLED")
             ) {
-              const otherActiveCount = await tx.order.count({
-                where: {
-                  table_id: order.table_id,
-                  id: { not: order.id },
-                  status: { in: ["PENDING", "CONFIRMED", "PREPARING", "READY"] },
-                },
+              await syncDbTableSessionLifecycle(tx, order.table_id, {
+                closeIfAllCompleted: Boolean(input.releaseTable && nextStatus === "COMPLETED"),
               });
-              if (otherActiveCount === 0) {
-                await tx.table.update({
-                  where: { id: order.table_id },
-                  data: { status: "AVAILABLE" },
-                });
-              }
             }
           });
 
@@ -739,24 +738,16 @@ export async function updateOrderStatusCashierAction(input: {
     fallback.status = nextStatus;
     memoryOrders.set(orderNumber, fallback);
 
-    // Kosongkan meja otomatis jika tidak ada order aktif lain di meja tersebut
+    // Sinkronkan sesi meja memori: jangan kosongkan meja jika masih ada bill aktif / belum lunas dalam sesi
     if (
       fallback.table?.table_number &&
       (input.releaseTable || nextStatus === "COMPLETED" || nextStatus === "CANCELLED")
     ) {
-      const tableNum = fallback.table.table_number;
-      const hasOtherActive = [...memoryOrders.values()].some(
-        (o) =>
-          o.order_number !== orderNumber &&
-          o.table?.table_number === tableNum &&
-          ["PENDING", "CONFIRMED", "PREPARING", "READY"].includes(o.status),
-      );
-      if (!hasOtherActive) {
-        const tbl = [...mem.tables.values()].find((t) => t.table_number === tableNum);
-        if (tbl) {
-          tbl.status = "AVAILABLE";
-          tbl.updated_at = new Date();
-        }
+      const tbl = findMemoryTableByNumber(fallback.table.table_number);
+      if (tbl) {
+        syncMemoryTableSessionLifecycle(tbl.id, {
+          closeIfAllCompleted: Boolean(input.releaseTable && nextStatus === "COMPLETED"),
+        });
       }
     }
 
@@ -843,10 +834,19 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
       try {
         let selectedTable: { id: string; table_number: string; name: string } | null = null;
         if (serviceType === "DINE_IN" && tableNumber) {
-          const t = await prisma.table.findUnique({ where: { table_number: tableNumber } });
+          const { raw, clean, padded } = normalizeTableNumber(tableNumber);
+          const t = await prisma.table.findFirst({
+            where: {
+              OR: [
+                { table_number: raw },
+                { table_number: clean },
+                { table_number: padded },
+              ],
+            },
+          });
           if (t) {
-            if (t.status === "OCCUPIED") {
-              return { success: false, error: `Meja ${tableNumber} sedang terisi dan tidak dapat digunakan.` };
+            if (!t.is_active || t.status === "INACTIVE") {
+              return { success: false, error: `Meja ${tableNumber} sedang nonaktif.` };
             }
             selectedTable = { id: t.id, table_number: t.table_number, name: t.name };
           }
@@ -857,7 +857,29 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
           select: { id: true },
         });
 
-        const createdOrder = await prisma.$transaction(async (tx) => {
+        const createdOrder = await withDistributedTransaction(async (tx) => {
+          let resolvedSessionId: string | null = null;
+          if (selectedTable) {
+            const activeSess = await tx.tableSession.findFirst({
+              where: { table_id: selectedTable.id, status: "ACTIVE" },
+              orderBy: { opened_at: "desc" },
+            });
+            if (activeSess) {
+              resolvedSessionId = activeSess.id;
+            } else {
+              const newSess = await tx.tableSession.create({
+                data: {
+                  table_id: selectedTable.id,
+                  session_token: generateTableSessionToken(selectedTable.table_number),
+                  owner_phone: customerPhone !== "-" ? customerPhone : null,
+                  owner_name: customerName,
+                  status: "ACTIVE",
+                },
+              });
+              resolvedSessionId = newSess.id;
+            }
+          }
+
           for (const item of input.items) {
             const stock = await tx.productStock.findUnique({
               where: { product_id: item.productId },
@@ -906,6 +928,7 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
             data: {
               order_number: orderNumber,
               table_id: selectedTable?.id ?? null,
+              table_session_id: resolvedSessionId,
               customer_name: customerName,
               customer_phone: customerPhone,
               tracking_token: trackingToken,
@@ -1090,14 +1113,23 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
     }
 
     let resolvedTable: { table_number: string; name: string } | null = null;
+    let resolvedTableSessionId: string | null = null;
     if (serviceType === "DINE_IN" && tableNumber) {
-      const tbl = [...mem.tables.values()].find((t) => t.table_number === tableNumber);
+      const tbl = findMemoryTableByNumber(tableNumber);
       if (tbl) {
-        if (tbl.status === "OCCUPIED") {
-          return { success: false, error: `Meja ${tableNumber} sedang terisi dan tidak dapat digunakan.` };
+        if (!tbl.is_active || tbl.status === "INACTIVE") {
+          return { success: false, error: `Meja ${tableNumber} sedang nonaktif.` };
         }
-        tbl.status = "OCCUPIED";
-        tbl.updated_at = now;
+        const sessRes = resolveOrCreateMemoryTableSession({
+          table: tbl,
+          customerPhone,
+          customerName,
+          allowCashierAttach: true,
+        });
+        if (!sessRes.ok) {
+          return { success: false, error: sessRes.error };
+        }
+        resolvedTableSessionId = sessRes.session.id;
         resolvedTable = { table_number: tbl.table_number, name: tbl.name };
       } else {
         resolvedTable = { table_number: tableNumber, name: `Meja ${tableNumber}` };
@@ -1108,6 +1140,7 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
       id: `pos-${Date.now()}`,
       order_number: orderNumber,
       user_id: staff.sub,
+      table_session_id: resolvedTableSessionId,
       customer_name: customerName,
       customer_phone: customerPhone,
       tracking_token: trackingToken,
@@ -1192,6 +1225,7 @@ export async function setTableStatusCashierAction(input: {
 }): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
     const staff = await requireCashierOrAdmin();
+    await cleanupExpiredOrders().catch(() => {});
     const tableNumber = input.tableNumber.trim();
     const nextStatus = input.status;
 
@@ -1222,18 +1256,32 @@ export async function setTableStatusCashierAction(input: {
 
             completedOrderNumbers = activeOrders.map((o) => o.order_number);
 
-            await prisma.$transaction(async (tx) => {
-              if (activeOrders.length > 0) {
-                await tx.order.updateMany({
-                  where: { id: { in: activeOrders.map((o) => o.id) } },
-                  data: { status: "COMPLETED" },
+            try {
+              // Panggil Stored Procedure sp_complete_and_clear_table di MySQL
+              await prisma.$executeRawUnsafe(
+                `CALL sp_complete_and_clear_table(?, ?)`,
+                tbl.id,
+                staff.sub
+              );
+            } catch (spErr) {
+              // Fallback ORM transaction bila SP tidak tersedia
+              await withDistributedTransaction(async (tx) => {
+                if (activeOrders.length > 0) {
+                  await tx.order.updateMany({
+                    where: { id: { in: activeOrders.map((o) => o.id) } },
+                    data: { status: "COMPLETED" },
+                  });
+                }
+                await tx.tableSession.updateMany({
+                  where: { table_id: tbl.id, status: "ACTIVE" },
+                  data: { status: "CLOSED", closed_at: new Date() },
                 });
-              }
-              await tx.table.update({
-                where: { id: tbl.id },
-                data: { status: "AVAILABLE" },
+                await tx.table.update({
+                  where: { id: tbl.id },
+                  data: { status: "AVAILABLE" },
+                });
               });
-            });
+            }
           } else {
             await prisma.table.update({
               where: { id: tbl.id },
@@ -1304,6 +1352,12 @@ export async function setTableStatusCashierAction(input: {
         ord.status = "COMPLETED";
         completedOrderNumbers.push(ord.order_number);
       }
+      for (const sess of mem.tableSessions.values()) {
+        if (sess.table_id === tbl.id && sess.status === "ACTIVE") {
+          sess.status = "CLOSED";
+          sess.closed_at = new Date();
+        }
+      }
     }
 
     tbl.status = nextStatus;
@@ -1330,210 +1384,6 @@ export async function setTableStatusCashierAction(input: {
     };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Gagal mengubah status meja.") };
-  }
-}
-
-/* ----------------------------------------------------------------------------
- * 5. Simulasi Pesanan Web Baru Masuk (Untuk Uji Real-Time & Audio Alert)
- * ------------------------------------------------------------------------- */
-
-export async function simulateIncomingWebOrderAction(): Promise<{
-  success: boolean;
-  message?: string;
-  orderNumber?: string;
-  error?: string;
-}> {
-  try {
-    await requireCashierOrAdmin();
-    const sampleNames = [
-      { name: "Farhan Maulana", phone: "081234998877", table: "01" },
-      { name: "Dewi Lestari", phone: "081355667788", table: "03" },
-      { name: "Tengku Firmansyah", phone: "082144556677", table: "05" },
-      { name: "Cut Syifa", phone: "085288990011", table: "06" },
-    ];
-    const pick = sampleNames[Math.floor(Math.random() * sampleNames.length)];
-    const isCash = Math.random() < 0.65;
-
-    const orderNumber = generateOrderNumber();
-    const trackingToken = generateTrackingToken();
-    const now = new Date();
-
-    const items = [
-      {
-        productId: "prd-bangladesh-06",
-        name: "Indomie Bangladesh Spesial",
-        unitPrice: 18000,
-        quantity: 1,
-        itemNotes: "Pedas mantap",
-        options: [
-          { groupName: "Level Pedas", optionName: "Pedas Ekstra", priceAdjustment: 0 },
-          {
-            groupName: "Tambahan Topping",
-            optionName: "Tambah Telur Setengah Matang",
-            priceAdjustment: 4000,
-          },
-        ],
-      },
-      {
-        productId: "prd-sanger-01",
-        name: "Kopi Sanger Espresso",
-        unitPrice: 14000,
-        quantity: 1,
-        itemNotes: "Panas berbusa",
-        options: [
-          { groupName: "Suhu Penyajian", optionName: "Panas", priceAdjustment: 0 },
-          { groupName: "Tingkat Manis", optionName: "Manis Normal", priceAdjustment: 0 },
-        ],
-      },
-    ];
-
-    const subtotal = 22000 + 14000;
-    const taxAmount = 0;
-    const totalAmount = subtotal;
-
-    if (await isDatabaseReady()) {
-      try {
-        const tbl = await prisma.table.findUnique({ where: { table_number: pick.table } });
-        await prisma.$transaction(async (tx) => {
-          const order = await tx.order.create({
-            data: {
-              order_number: orderNumber,
-              table_id: tbl?.id ?? null,
-              customer_name: pick.name,
-              customer_phone: pick.phone,
-              tracking_token: trackingToken,
-              source: "WEB",
-              service_type: "DINE_IN",
-              status: "PENDING",
-              subtotal,
-              tax_amount: taxAmount,
-              total_amount: totalAmount,
-              notes: "Pesanan via QR Meja",
-              expires_at: new Date(Date.now() + 30 * 60 * 1000),
-            },
-          });
-
-          for (const it of items) {
-            const optSum = it.options.reduce((s, o) => s + o.priceAdjustment, 0);
-            const oi = await tx.orderItem.create({
-              data: {
-                order_id: order.id,
-                product_id: it.productId,
-                product_name_snapshot: it.name,
-                unit_price_snapshot: it.unitPrice,
-                quantity: it.quantity,
-                subtotal: (it.unitPrice + optSum) * it.quantity,
-                item_notes: it.itemNotes,
-              },
-            });
-            for (const opt of it.options) {
-              await tx.orderItemOption.create({
-                data: {
-                  order_item_id: oi.id,
-                  option_group_name_snapshot: opt.groupName,
-                  option_name_snapshot: opt.optionName,
-                  price_adjustment_snapshot: opt.priceAdjustment,
-                },
-              });
-            }
-          }
-
-          await tx.payment.create({
-            data: {
-              order_id: order.id,
-              method: isCash ? "CASH" : "QRIS",
-              status: "UNPAID",
-              amount_due: totalAmount,
-              amount_paid: 0,
-              change_amount: 0,
-            },
-          });
-
-          if (tbl) {
-            await tx.table.update({
-              where: { id: tbl.id },
-              data: { status: "OCCUPIED" },
-            });
-          }
-        });
-
-        safeRevalidateAll();
-        return {
-          success: true,
-          orderNumber,
-          message: `Pesanan Web baru ${orderNumber} (Meja ${pick.table}) masuk ke antrean!`,
-        };
-      } catch (dbErr) {
-        invalidateDatabaseCheck();
-        console.warn("[cashier:simulateIncoming] Fallback ke memory:", errorMessage(dbErr));
-      }
-    }
-
-    const mem = getMemoryStore();
-    const tbl = [...mem.tables.values()].find((t) => t.table_number === pick.table);
-    if (tbl) {
-      tbl.status = "OCCUPIED";
-      tbl.updated_at = now;
-    }
-
-    const simOrder: OrderDetailData = {
-      id: `sim-web-${Date.now()}`,
-      order_number: orderNumber,
-      user_id: null,
-      customer_name: pick.name,
-      customer_phone: pick.phone,
-      tracking_token: trackingToken,
-      source: "WEB",
-      service_type: "DINE_IN",
-      status: "PENDING",
-      subtotal,
-      tax_amount: taxAmount,
-      total_amount: totalAmount,
-      notes: "Pesanan via QR Meja",
-      expires_at: new Date(Date.now() + 30 * 60 * 1000),
-      created_at: now,
-      table: {
-        table_number: pick.table,
-        name: tbl?.name ?? `Meja ${pick.table}`,
-      },
-      items: items.map((it, idx) => {
-        const optSum = it.options.reduce((s, o) => s + o.priceAdjustment, 0);
-        return {
-          id: `sim-item-${Date.now()}-${idx}`,
-          product_id: it.productId,
-          product_name_snapshot: it.name,
-          unit_price_snapshot: it.unitPrice,
-          quantity: it.quantity,
-          subtotal: (it.unitPrice + optSum) * it.quantity,
-          item_notes: it.itemNotes,
-          options: it.options.map((o) => ({
-            option_group_name_snapshot: o.groupName,
-            option_name_snapshot: o.optionName,
-            price_adjustment_snapshot: o.priceAdjustment,
-          })),
-        };
-      }),
-      payment: {
-        id: `sim-pay-${Date.now()}`,
-        method: isCash ? "CASH" : "QRIS",
-        status: "UNPAID",
-        amount_due: totalAmount,
-        amount_paid: 0,
-        change_amount: 0,
-        paid_at: null,
-      },
-    };
-
-    memoryOrders.set(orderNumber, simOrder);
-    safeRevalidateAll();
-
-    return {
-      success: true,
-      orderNumber,
-      message: `Pesanan Web baru ${orderNumber} (Meja ${pick.table}) masuk ke antrean!`,
-    };
-  } catch (err) {
-    return { success: false, error: errorMessage(err, "Gagal membuat simulasi pesanan web.") };
   }
 }
 
