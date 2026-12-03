@@ -161,7 +161,7 @@ LEFT JOIN (
 WHERE u.role IN ('ADMIN', 'CASHIER');
 
 -- ============================================================================
--- 2. TRIGGERS BASIS DATA (10 Triggers — Aman terhadap Prisma Transaction)
+-- 2. TRIGGERS BASIS DATA (11 Triggers — Aman terhadap Prisma Transaction)
 -- ============================================================================
 
 DROP TRIGGER IF EXISTS trg_audit_product_price;
@@ -174,6 +174,7 @@ DROP TRIGGER IF EXISTS trg_audit_table_qr_revocation;
 DROP TRIGGER IF EXISTS trg_limit_single_admin_insert;
 DROP TRIGGER IF EXISTS trg_limit_single_admin_update;
 DROP TRIGGER IF EXISTS trg_prevent_hard_delete_user;
+DROP TRIGGER IF EXISTS trg_audit_user_role_or_status_change;
 
 DELIMITER //
 
@@ -369,6 +370,35 @@ BEGIN
     SET MESSAGE_TEXT = 'Penghapusan akun permanen (Hard Delete) dilarang. Gunakan mekanisme Soft Delete (set deleted_at dan is_active=false).';
 END//
 
+-- 11. Trigger Audit Perubahan Role / Status / Soft Delete User di Level Database
+CREATE TRIGGER trg_audit_user_role_or_status_change
+AFTER UPDATE ON users
+FOR EACH ROW
+BEGIN
+    DECLARE v_actor_id   VARCHAR(36);
+    DECLARE v_actor_role VARCHAR(20);
+
+    IF (OLD.role <> NEW.role)
+       OR (OLD.is_active <> NEW.is_active)
+       OR (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) THEN
+        SET v_actor_id = NULLIF(@app_current_user_id, '');
+        SET v_actor_role = COALESCE(NULLIF(@app_current_user_role, ''), 'SYSTEM');
+
+        INSERT INTO audit_logs (id, actor_id, actor_role, entity_name, entity_id, action, old_data, new_data, reason)
+        VALUES (
+            UUID(),
+            v_actor_id,
+            v_actor_role,
+            'users',
+            NEW.id,
+            'DB_TRIGGER_USER_ACCESS_CHANGE',
+            JSON_OBJECT('role', OLD.role, 'is_active', OLD.is_active, 'deleted_at', OLD.deleted_at),
+            JSON_OBJECT('role', NEW.role, 'is_active', NEW.is_active, 'deleted_at', NEW.deleted_at),
+            CONCAT('Perubahan hak akses/status akun ', NEW.name, ' (role: ', OLD.role, ' -> ', NEW.role, ')')
+        );
+    END IF;
+END//
+
 DELIMITER ;
 
 -- ============================================================================
@@ -517,9 +547,10 @@ END//
 DELIMITER ;
 
 -- ============================================================================
--- 4. STORED PROCEDURES (7 Procedures)
+-- 4. STORED PROCEDURES (8 Procedures — Termasuk DB Authorization Guard)
 -- ============================================================================
 
+DROP PROCEDURE IF EXISTS sp_assert_actor_authorization;
 DROP PROCEDURE IF EXISTS sp_reserve_product_stock;
 DROP PROCEDURE IF EXISTS sp_commit_reserved_stock;
 DROP PROCEDURE IF EXISTS sp_release_expired_orders;
@@ -529,6 +560,41 @@ DROP PROCEDURE IF EXISTS sp_sales_report_by_range;
 DROP PROCEDURE IF EXISTS sp_rotate_table_qr_token;
 
 DELIMITER //
+
+CREATE PROCEDURE sp_assert_actor_authorization(
+    IN p_actor_id      VARCHAR(36),
+    IN p_allowed_roles VARCHAR(100)
+)
+BEGIN
+    DECLARE v_role       VARCHAR(20);
+    DECLARE v_is_active  BOOLEAN;
+    DECLARE v_deleted_at DATETIME;
+    DECLARE v_err_msg    VARCHAR(255);
+
+    IF p_actor_id IS NULL OR TRIM(p_actor_id) = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Akses ditolak DBMS: Identitas aktor wajib disertakan.';
+    END IF;
+
+    SELECT role, is_active, deleted_at
+    INTO v_role, v_is_active, v_deleted_at
+    FROM users
+    WHERE id = p_actor_id
+    LIMIT 1;
+
+    IF v_role IS NULL THEN
+        SET v_err_msg = CONCAT('Akses ditolak DBMS: Akun ', p_actor_id, ' tidak terdaftar.');
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_err_msg;
+    END IF;
+
+    IF v_deleted_at IS NOT NULL OR v_is_active = FALSE THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Akses ditolak DBMS: Akun telah dinonaktifkan atau di-soft-delete.';
+    END IF;
+
+    IF FIND_IN_SET(v_role, p_allowed_roles) = 0 THEN
+        SET v_err_msg = CONCAT('Akses ditolak DBMS: Role ', v_role, ' tidak berwenang (Wajib: ', p_allowed_roles, ').');
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_err_msg;
+    END IF;
+END//
 
 CREATE PROCEDURE sp_reserve_product_stock(
     IN p_product_id VARCHAR(36),
@@ -744,6 +810,12 @@ BEGIN
     DECLARE v_avail_after     INT;
     DECLARE v_err_msg         VARCHAR(255);
 
+    IF p_actor_id IS NOT NULL AND TRIM(p_actor_id) <> '' THEN
+        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN');
+    ELSEIF NULLIF(@app_current_user_id, '') IS NOT NULL THEN
+        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN');
+    END IF;
+
     IF p_movement_type NOT IN ('RESTOCK', 'DAMAGED_EXPIRED', 'OPNAME_CORRECTION', 'REFUND_RESTORE') THEN
         SET v_err_msg = CONCAT('Jenis mutasi stok tidak valid untuk penyesuaian manual: ', p_movement_type);
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_err_msg;
@@ -802,6 +874,12 @@ BEGIN
         RESIGNAL;
     END;
 
+    IF p_actor_id IS NOT NULL AND TRIM(p_actor_id) <> '' THEN
+        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN,CASHIER');
+    ELSEIF NULLIF(@app_current_user_id, '') IS NOT NULL THEN
+        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN,CASHIER');
+    END IF;
+
     SELECT id INTO v_table_id
     FROM tables
     WHERE table_number = p_table_number
@@ -833,6 +911,12 @@ BEGIN
     WHERE table_id = v_table_id
       AND service_type = 'DINE_IN'
       AND status IN ('PENDING', 'CONFIRMED', 'PREPARING', 'READY');
+
+    UPDATE table_sessions
+    SET status = 'CLOSED',
+        closed_at = CURRENT_TIMESTAMP
+    WHERE table_id = v_table_id
+      AND status = 'ACTIVE';
 
     UPDATE tables
     SET status = 'AVAILABLE'
@@ -887,6 +971,12 @@ BEGIN
         RESIGNAL;
     END;
 
+    IF p_actor_id IS NOT NULL AND TRIM(p_actor_id) <> '' THEN
+        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN');
+    ELSEIF NULLIF(@app_current_user_id, '') IS NOT NULL THEN
+        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN');
+    END IF;
+
     SELECT COUNT(*) INTO v_table_exists FROM tables WHERE id = p_table_id;
     IF v_table_exists = 0 THEN
         SET v_err_msg = CONCAT('Meja ', p_table_id, ' tidak ditemukan.');
@@ -931,20 +1021,30 @@ CREATE ROLE IF NOT EXISTS 'warkop_customer_role';
 GRANT ALL PRIVILEGES ON warkop_agam_db.* TO 'warkop_admin_role';
 
 -- B. HAK AKSES ROLE CASHIER (KASIR):
--- Hanya diperbolehkan membaca katalog, mengelola pembayaran, membaca pesanan dan meja, serta eksekusi settlement
+-- Hanya diperbolehkan membaca katalog, mengelola pembayaran, membaca pesanan & sesi meja, serta eksekusi settlement
+GRANT SELECT ON warkop_agam_db.users TO 'warkop_cashier_role';
 GRANT SELECT ON warkop_agam_db.products TO 'warkop_cashier_role';
 GRANT SELECT ON warkop_agam_db.categories TO 'warkop_cashier_role';
-GRANT SELECT ON warkop_agam_db.product_stocks TO 'warkop_cashier_role';
+GRANT SELECT, UPDATE ON warkop_agam_db.product_stocks TO 'warkop_cashier_role';
+GRANT SELECT, INSERT ON warkop_agam_db.stock_movements TO 'warkop_cashier_role';
 GRANT SELECT, UPDATE ON warkop_agam_db.tables TO 'warkop_cashier_role';
-GRANT SELECT, UPDATE (status) ON warkop_agam_db.orders TO 'warkop_cashier_role';
+GRANT SELECT, INSERT, UPDATE ON warkop_agam_db.table_sessions TO 'warkop_cashier_role';
+GRANT SELECT, INSERT, UPDATE (status, table_session_id) ON warkop_agam_db.orders TO 'warkop_cashier_role';
+GRANT SELECT, INSERT ON warkop_agam_db.order_items TO 'warkop_cashier_role';
+GRANT SELECT, INSERT ON warkop_agam_db.order_item_options TO 'warkop_cashier_role';
 GRANT SELECT, INSERT, UPDATE ON warkop_agam_db.payments TO 'warkop_cashier_role';
-GRANT SELECT, INSERT ON warkop_agam_db.receipts TO 'warkop_cashier_role';
+GRANT SELECT, INSERT, UPDATE ON warkop_agam_db.receipts TO 'warkop_cashier_role';
+GRANT INSERT ON warkop_agam_db.audit_logs TO 'warkop_cashier_role';
 GRANT SELECT ON warkop_agam_db.vw_table_occupancy_status TO 'warkop_cashier_role';
 GRANT SELECT ON warkop_agam_db.vw_payment_method_summary TO 'warkop_cashier_role';
+GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_assert_actor_authorization TO 'warkop_cashier_role';
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_complete_and_clear_table TO 'warkop_cashier_role';
+GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_commit_reserved_stock TO 'warkop_cashier_role';
+GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_release_expired_orders TO 'warkop_cashier_role';
 
 -- C. HAK AKSES ROLE CHEF (KOKI / KITCHEN STAFF):
 -- Bertanggung jawab atas antrean dapur dan ketersediaan stok
+GRANT SELECT ON warkop_agam_db.users TO 'warkop_chef_role';
 GRANT SELECT ON warkop_agam_db.vw_active_kitchen_queue TO 'warkop_chef_role';
 GRANT SELECT ON warkop_agam_db.vw_menu_availability TO 'warkop_chef_role';
 GRANT SELECT, UPDATE (status) ON warkop_agam_db.orders TO 'warkop_chef_role';
@@ -952,19 +1052,47 @@ GRANT SELECT ON warkop_agam_db.order_items TO 'warkop_chef_role';
 GRANT SELECT ON warkop_agam_db.order_item_options TO 'warkop_chef_role';
 GRANT SELECT, UPDATE (is_available) ON warkop_agam_db.products TO 'warkop_chef_role';
 GRANT SELECT ON warkop_agam_db.product_stocks TO 'warkop_chef_role';
+GRANT INSERT ON warkop_agam_db.audit_logs TO 'warkop_chef_role';
 GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_get_product_available_stock TO 'warkop_chef_role';
 
 -- D. HAK AKSES ROLE CUSTOMER (PELANGGAN):
--- Hanya diperbolehkan membaca menu yang aktif, cek validitas token QR, dan membuat pesanan
+-- Hanya diperbolehkan membaca menu aktif, mengelola keranjang, cek validitas token QR, dan membuat pesanan
+GRANT SELECT ON warkop_agam_db.users TO 'warkop_customer_role';
 GRANT SELECT ON warkop_agam_db.vw_menu_availability TO 'warkop_customer_role';
 GRANT SELECT ON warkop_agam_db.categories TO 'warkop_customer_role';
 GRANT SELECT ON warkop_agam_db.products TO 'warkop_customer_role';
 GRANT SELECT ON warkop_agam_db.product_option_groups TO 'warkop_customer_role';
 GRANT SELECT ON warkop_agam_db.product_option_items TO 'warkop_customer_role';
-GRANT SELECT, INSERT ON warkop_agam_db.orders TO 'warkop_customer_role';
+GRANT SELECT, UPDATE ON warkop_agam_db.product_stocks TO 'warkop_customer_role';
+GRANT SELECT, INSERT ON warkop_agam_db.stock_movements TO 'warkop_customer_role';
+GRANT SELECT, UPDATE ON warkop_agam_db.tables TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE ON warkop_agam_db.table_sessions TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE, DELETE ON warkop_agam_db.carts TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE, DELETE ON warkop_agam_db.cart_items TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE (status) ON warkop_agam_db.orders TO 'warkop_customer_role';
 GRANT SELECT, INSERT ON warkop_agam_db.order_items TO 'warkop_customer_role';
 GRANT SELECT, INSERT ON warkop_agam_db.order_item_options TO 'warkop_customer_role';
-GRANT SELECT ON warkop_agam_db.payments TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE ON warkop_agam_db.payments TO 'warkop_customer_role';
+GRANT SELECT, INSERT ON warkop_agam_db.payment_transactions TO 'warkop_customer_role';
 GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_check_table_qr_valid TO 'warkop_customer_role';
 GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_calculate_order_total TO 'warkop_customer_role';
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_reserve_product_stock TO 'warkop_customer_role';
+GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_release_expired_orders TO 'warkop_customer_role';
+
+-- E. BINDING AKUN KONEKSI LEAST-PRIVILEGE DATABASE (MySQL 8.0+ / TiDB)
+-- Catatan: Gunakan kredensial berikut di .env (DATABASE_URL_ADMIN, DATABASE_URL_CASHIER, DATABASE_URL_CHEF, DATABASE_URL_CUSTOMER)
+-- agar koneksi aplikasi menggunakan akun DBMS dengan hak akses terpisah sesuai role.
+CREATE USER IF NOT EXISTS 'warkop_admin_app'@'%' IDENTIFIED BY 'WarkopAdmin#2026';
+CREATE USER IF NOT EXISTS 'warkop_cashier_app'@'%' IDENTIFIED BY 'WarkopCashier#2026';
+CREATE USER IF NOT EXISTS 'warkop_chef_app'@'%' IDENTIFIED BY 'WarkopChef#2026';
+CREATE USER IF NOT EXISTS 'warkop_customer_app'@'%' IDENTIFIED BY 'WarkopCustomer#2026';
+
+GRANT 'warkop_admin_role' TO 'warkop_admin_app'@'%';
+GRANT 'warkop_cashier_role' TO 'warkop_cashier_app'@'%';
+GRANT 'warkop_chef_role' TO 'warkop_chef_app'@'%';
+GRANT 'warkop_customer_role' TO 'warkop_customer_app'@'%';
+
+SET DEFAULT ROLE ALL TO 'warkop_admin_app'@'%';
+SET DEFAULT ROLE ALL TO 'warkop_cashier_app'@'%';
+SET DEFAULT ROLE ALL TO 'warkop_chef_app'@'%';
+SET DEFAULT ROLE ALL TO 'warkop_customer_app'@'%';
