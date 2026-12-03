@@ -10,8 +10,8 @@ function FooterContent() {
   const pathname = usePathname();
   const router = useRouter();
 
-  // Jangan render footer konsumen di dashboard admin maupun POS kasir
-  if (pathname.startsWith("/admin") || pathname.startsWith("/cashier")) {
+  // Jangan render footer konsumen di dashboard admin, kasir, maupun dapur chef
+  if (pathname.startsWith("/admin") || pathname.startsWith("/cashier") || pathname.startsWith("/chef")) {
     return null;
   }
 

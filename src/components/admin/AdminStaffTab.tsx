@@ -35,7 +35,7 @@ interface AdminStaffTabProps {
   onRefresh: () => void;
 }
 
-type StaffRoleFilter = "ALL" | "CASHIER" | "ADMIN";
+type StaffRoleFilter = "ALL" | "CASHIER" | "CHEF" | "ADMIN";
 
 export function AdminStaffTab({
   staff,
@@ -57,7 +57,7 @@ export function AdminStaffTab({
   const [addPhone, setAddPhone] = useState("");
   const [addEmail, setAddEmail] = useState("");
   const [addPassword, setAddPassword] = useState("");
-  const [addRole, setAddRole] = useState<"CASHIER" | "ADMIN">("CASHIER");
+  const [addRole, setAddRole] = useState<"CASHIER" | "CHEF" | "ADMIN">("CASHIER");
   const [showAddPassword, setShowAddPassword] = useState(false);
   const [submittingAdd, setSubmittingAdd] = useState(false);
 
@@ -65,7 +65,7 @@ export function AdminStaffTab({
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
-  const [editRole, setEditRole] = useState<"CASHIER" | "ADMIN">("CASHIER");
+  const [editRole, setEditRole] = useState<"CASHIER" | "CHEF" | "ADMIN">("CASHIER");
   const [submittingEdit, setSubmittingEdit] = useState(false);
 
   // Form State Reset Password
@@ -146,7 +146,7 @@ export function AdminStaffTab({
     setEditName(u.name);
     setEditPhone(u.phone);
     setEditEmail(u.email || "");
-    setEditRole(u.role === "ADMIN" ? "ADMIN" : "CASHIER");
+    setEditRole(u.role === "ADMIN" ? "ADMIN" : u.role === "CHEF" ? "CHEF" : "CASHIER");
   };
 
   // Handler: Edit Submit
@@ -334,6 +334,15 @@ export function AdminStaffTab({
               }`}
             >
               Kasir Saja
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleFilter("CHEF")}
+              className={`rounded-md px-2.5 py-1.5 transition ${
+                roleFilter === "CHEF" ? "bg-amber-600 text-white font-semibold" : "text-[#78716c] hover:text-[#272727]"
+              }`}
+            >
+              Chef / Dapur
             </button>
             <button
               type="button"
@@ -572,6 +581,7 @@ export function AdminStaffTab({
                 className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] bg-white px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
               >
                 <option value="CASHIER">Kasir (Akses Terminal Kasir & Transaksi POS)</option>
+                <option value="CHEF">Chef / Dapur (Akses Antrean Dapur & Stok Menu)</option>
                 <option value="ADMIN">Administrator (Akses Penuh Seluruh Pengaturan)</option>
               </select>
             </div>
@@ -677,6 +687,7 @@ export function AdminStaffTab({
                 className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] bg-white px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
               >
                 <option value="CASHIER">Kasir (Akses Terminal Kasir & Transaksi POS)</option>
+                <option value="CHEF">Chef / Dapur (Akses Antrean Dapur & Stok Menu)</option>
                 <option value="ADMIN">Administrator (Akses Penuh Seluruh Pengaturan)</option>
               </select>
             </div>

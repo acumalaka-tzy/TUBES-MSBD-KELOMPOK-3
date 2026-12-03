@@ -706,7 +706,7 @@ export async function listAdminStaff() {
     "staff",
     async () => {
       const rows = await prisma.user.findMany({
-        where: { role: { in: ["ADMIN", "CASHIER"] } },
+        where: { role: { in: ["ADMIN", "CASHIER", "CHEF"] } },
         orderBy: [{ role: "asc" }, { created_at: "asc" }],
       });
 
@@ -723,7 +723,7 @@ export async function listAdminStaff() {
     },
     () => {
       return [...memoryUsers.values()]
-        .filter((u) => u.role === "ADMIN" || u.role === "CASHIER")
+        .filter((u) => u.role === "ADMIN" || u.role === "CASHIER" || u.role === "CHEF")
         .map((u) => ({
           id: u.id,
           name: u.name,

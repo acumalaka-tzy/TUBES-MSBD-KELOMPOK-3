@@ -10,8 +10,7 @@ export type CashierTabKey =
   | "queue"
   | "pos"
   | "tables"
-  | "history"
-  | "stock";
+  | "history";
 
 export type QueueFilterKey = "action" | "preparing" | "ready" | "done" | "all";
 
@@ -40,6 +39,7 @@ export interface CashierOrderPayment {
   amountPaid: number;
   changeAmount: number;
   paidAt: string | null;
+  cashierId?: string | null;
   cashierName?: string | null;
 }
 

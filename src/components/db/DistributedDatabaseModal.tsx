@@ -76,7 +76,6 @@ export function DistributedDatabaseModal({
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 Arsitektur Basis Data Terdistribusi (MSBD)
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-400 border border-emerald-500/30">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping" />
                   Live Cluster
                 </span>
               </h3>

@@ -113,7 +113,6 @@ export function CashierTablesTab({
                 : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-900 hover:bg-emerald-500/20"
               }`}
           >
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
             <span>Kosong (Siap Pakai)</span>
             <span className="rounded-full bg-black/15 px-2 py-0.5 font-mono text-[11px]">
               {availableCount}
@@ -128,7 +127,6 @@ export function CashierTablesTab({
                 : "border border-amber-500/30 bg-amber-500/10 text-amber-900 hover:bg-amber-500/20"
               }`}
           >
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
             <span>Terisi (Digunakan)</span>
             <span className="rounded-full bg-black/15 px-2 py-0.5 font-mono text-[11px]">
               {occupiedCount}
@@ -180,10 +178,6 @@ export function CashierTablesTab({
                         : "bg-emerald-500/15 text-emerald-800"
                       }`}
                   >
-                    <span
-                      className={`h-2 w-2 rounded-full ${isOccupied ? "bg-amber-500 animate-pulse" : "bg-emerald-500"
-                        }`}
-                    />
                     {isOccupied ? "Terisi" : "Kosong"}
                   </span>
                 </div>

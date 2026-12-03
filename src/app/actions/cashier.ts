@@ -38,7 +38,7 @@ import type {
 const ACTION_TIMEOUT_MS = 15000;
 
 function safeRevalidateAll() {
-  for (const p of ["/cashier", "/admin", "/menu", "/checkout", "/"]) {
+  for (const p of ["/cashier", "/chef", "/admin", "/menu", "/checkout", "/"]) {
     try {
       revalidatePath(p);
     } catch {
@@ -108,6 +108,7 @@ function mapMemoryOrderToCashierOrder(o: OrderDetailData): CashierOrder {
       amountPaid: Number(o.payment?.amount_paid ?? 0),
       changeAmount: Number(o.payment?.change_amount ?? 0),
       paidAt: paidDate ? paidDate.toISOString() : null,
+      cashierId: (o.payment as { cashier_id?: string | null } | null)?.cashier_id ?? null,
     },
   };
 }
@@ -173,6 +174,7 @@ async function listCashierOrders(): Promise<{ orders: CashierOrder[]; source: "d
           amountPaid: Number(r.payment?.amount_paid ?? 0),
           changeAmount: Number(r.payment?.change_amount ?? 0),
           paidAt: r.payment?.paid_at ? r.payment.paid_at.toISOString() : null,
+          cashierId: r.payment?.cashier_id ?? null,
           cashierName: r.payment?.cashier?.name ?? null,
         },
       }));
@@ -239,6 +241,7 @@ async function listCashierOrders(): Promise<{ orders: CashierOrder[]; source: "d
             amountPaid: Number(r.payment?.amount_paid ?? 0),
             changeAmount: Number(r.payment?.change_amount ?? 0),
             paidAt: r.payment?.paid_at ? r.payment.paid_at.toISOString() : null,
+            cashierId: r.payment?.cashier_id ?? null,
             cashierName: r.payment?.cashier?.name ?? null,
           },
         }));
@@ -579,14 +582,30 @@ export async function updateOrderStatusCashierAction(input: {
   orderNumber: string;
   nextStatus: string;
   releaseTable?: boolean;
+  reason?: string;
 }): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
     const staff = await requireCashierOrAdmin();
     const orderNumber = input.orderNumber.trim();
     const nextStatus = input.nextStatus.trim().toUpperCase();
+    const cancelReason = input.reason?.trim() || "";
 
     if (!VALID_ORDER_STATUSES.has(nextStatus)) {
       return { success: false, error: "Status pesanan tidak valid." };
+    }
+
+    if (nextStatus === "PREPARING" || nextStatus === "READY") {
+      return {
+        success: false,
+        error: "Kasir tidak diizinkan mengubah status menjadi PREPARING atau READY. Proses produksi dikelola oleh Chef/Dapur.",
+      };
+    }
+
+    if (nextStatus === "CANCELLED" && cancelReason.length < 3) {
+      return {
+        success: false,
+        error: "Alasan pembatalan wajib diisi minimal 3 karakter.",
+      };
     }
 
     if (await isDatabaseReady()) {
@@ -642,7 +661,7 @@ export async function updateOrderStatusCashierAction(input: {
                       available_after: availAfter,
                       reserved_before: stock.reserved_qty,
                       reserved_after: resAfter,
-                      reason: `Pembatalan pesanan ${orderNumber} oleh kasir`,
+                      reason: cancelReason || `Pembatalan pesanan ${orderNumber} oleh kasir`,
                     },
                   });
                 }
@@ -673,7 +692,8 @@ export async function updateOrderStatusCashierAction(input: {
             entityId: order.id,
             action: `UPDATE_ORDER_STATUS_${nextStatus}`,
             oldData: { order_number: orderNumber, status: prevStatus },
-            newData: { order_number: orderNumber, status: nextStatus },
+            newData: { order_number: orderNumber, status: nextStatus, ...(cancelReason ? { reason: cancelReason } : {}) },
+            reason: cancelReason || undefined,
           });
 
           safeRevalidateAll();
@@ -811,19 +831,22 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
     const taxAmount = 0;
     const totalAmount = subtotal;
 
-    const isCashImmediate = input.paymentMethod === "CASH";
-    const amountPaid = isCashImmediate
+    const isCash = input.paymentMethod === "CASH";
+    const isCashImmediate = input.paymentMethod === "CASH" || input.paymentMethod === "QRIS";
+    const amountPaid = isCash
       ? Math.round(Number(input.amountPaid ?? totalAmount))
-      : 0;
+      : isCashImmediate
+        ? totalAmount
+        : 0;
 
-    if (isCashImmediate && amountPaid < totalAmount) {
+    if (isCash && amountPaid < totalAmount) {
       return {
         success: false,
         error: `Nominal bayar tunai kurang dari total tagihan (${totalAmount.toLocaleString("id-ID")}).`,
       };
     }
 
-    const changeAmount = isCashImmediate ? amountPaid - totalAmount : 0;
+    const changeAmount = isCash ? amountPaid - totalAmount : 0;
     const orderNumber = generateOrderNumber();
     const trackingToken = generateTrackingToken();
     const initialOrderStatus = isCashImmediate ? "CONFIRMED" : "PENDING";

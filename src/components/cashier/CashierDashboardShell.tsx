@@ -4,21 +4,16 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BellRing,
-  Boxes,
   Calculator,
   CheckCircle2,
-  ChefHat,
-  Database,
   History,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
-  RefreshCw,
   Search,
   Volume2,
   VolumeX,
-  Wallet,
   X,
   XCircle,
   Utensils,
@@ -35,10 +30,9 @@ import { CashierOverviewTab } from "./CashierOverviewTab";
 import { CashierQueueTab } from "./CashierQueueTab";
 import { CashierPosTab } from "./CashierPosTab";
 import { CashierTablesTab } from "./CashierTablesTab";
-import { CashierHistoryTab, CashierStockTab } from "./CashierHistoryStockTabs";
+import { CashierHistoryTab } from "./CashierHistoryStockTabs";
 import { CashierPaymentModal } from "./CashierPaymentModal";
 import { CashierReceiptModal } from "./CashierReceiptModal";
-import { DistributedDatabaseModal } from "@/components/db/DistributedDatabaseModal";
 
 interface CashierDashboardShellProps {
   cashierUser: {
@@ -87,7 +81,6 @@ export function CashierDashboardShell({
 
   // Preselected table saat kasir klik "Input POS" dari tab Status Meja
   const [preselectedPosTable, setPreselectedPosTable] = useState<string | null>(null);
-  const [dbModalOpen, setDbModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -186,8 +179,7 @@ export function CashierDashboardShell({
     return () => clearInterval(interval);
   }, [refreshDashboardData]);
 
-  const { metrics, settings, dataSource } = data;
-  const activeCookingAndReady = metrics.preparingCount + metrics.readyCount;
+  const { metrics } = data;
 
   const navMenuItems: {
     key: CashierTabKey;
@@ -224,11 +216,6 @@ export function CashierDashboardShell({
       key: "history",
       label: "Riwayat & Cetak Struk",
       icon: History,
-    },
-    {
-      key: "stock",
-      label: "Cek Stok Menu",
-      icon: Boxes,
     },
   ];
 
@@ -372,12 +359,17 @@ export function CashierDashboardShell({
               </button>
 
               <div className="min-w-0">
-                <h2 className="truncate text-sm font-black tracking-tight text-foreground sm:text-lg">
-                  Shift Operasional Kasir — {cashierUser.name}
+                <h2 className="truncate text-sm font-bold tracking-tight text-[#0E2A2E] sm:text-base">
+                  {activeTab === "dashboard"
+                    ? "Dashboard Kasir"
+                    : activeTab === "queue"
+                      ? "Antrean Kasir"
+                      : activeTab === "pos"
+                        ? "POS Kasir"
+                        : activeTab === "tables"
+                          ? "Status Meja"
+                          : "Riwayat Transaksi"}
                 </h2>
-                <p className="line-clamp-1 text-[11px] text-muted-foreground sm:text-xs">
-                  Pantau antrean pesanan real-time, input POS manual, konfirmasi tunai, dan cetak struk.
-                </p>
               </div>
             </div>
           </div>
@@ -431,30 +423,6 @@ export function CashierDashboardShell({
                 <VolumeX className="h-3.5 w-3.5 text-neutral-500" />
               )}
               <span>Suara: {audioEnabled ? "ON" : "OFF"}</span>
-            </button>
-
-            {/* Tombol Sinkronisasi Real-Time */}
-            <button
-              type="button"
-              onClick={() => void refreshDashboardData()}
-              disabled={isSyncing}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-white px-2.5 py-1.5 text-[11px] font-bold text-foreground shadow-2xs transition hover:bg-secondary-bg disabled:opacity-60 sm:px-3 sm:text-xs"
-              title="Segarkan antrean sekarang (Auto-sync tiap 5 detik)"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-primary ${isSyncing ? "animate-spin" : ""}`} />
-              <span>Sync</span>
-            </button>
-
-            {/* Tombol Status Distributed Database */}
-            <button
-              type="button"
-              onClick={() => setDbModalOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 shadow-2xs transition hover:bg-emerald-100 sm:px-3 sm:text-xs"
-              title="Periksa Topologi & Status Distributed Database Cluster"
-            >
-              <Database className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Cluster DB</span>
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
             </button>
 
             {/* Tombol Logout */}
@@ -538,116 +506,12 @@ export function CashierDashboardShell({
             </div>
           )}
 
-          {/* 4 TOP STAT METRIC CARDS (Seragam dengan AdminDashboardShell) */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {/* Card 1: Perlu Tindakan / Konfirmasi Tunai */}
-            <div
-              onClick={() => setActiveTab("queue")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Perlu Tindakan Kasir
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                  <BellRing className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {metrics.needActionCount}{" "}
-                <span className="font-sans text-xs font-bold text-muted-foreground">
-                  pesanan aktif
-                </span>
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-700">
-                <span>{metrics.unpaidCashCount} menunggu bayar tunai</span>
-              </p>
-            </div>
-
-            {/* Card 2: Sedang Disiapkan & Siap Saji */}
-            <div
-              onClick={() => setActiveTab("queue")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Dapur &amp; Siap Saji
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-50 text-purple-600">
-                  <ChefHat className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {activeCookingAndReady}{" "}
-                <span className="font-sans text-xs font-bold text-muted-foreground">
-                  dalam proses
-                </span>
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                <span>
-                  {metrics.preparingCount} dimasak • {metrics.readyCount} siap saji
-                </span>
-              </p>
-            </div>
-
-            {/* Card 3: Status Meja Dine-In */}
-            <div
-              onClick={() => setActiveTab("tables")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Status Meja Dine-In
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                  <Utensils className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {metrics.occupiedTablesCount}{" "}
-                <span className="font-sans text-xs font-bold text-muted-foreground">
-                  / {metrics.totalActiveTablesCount} terisi
-                </span>
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                <span>
-                  {Math.max(0, metrics.totalActiveTablesCount - metrics.occupiedTablesCount)} meja
-                  kosong siap pakai
-                </span>
-              </p>
-            </div>
-
-            {/* Card 4: Penjualan Lunas Hari Ini */}
-            <div
-              onClick={() => setActiveTab("history")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Penerimaan Kasir Hari Ini
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <Wallet className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {formatRupiah(metrics.todayRevenue)}
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                <span>
-                  {metrics.paidOrdersCount} transaksi lunas dari {metrics.todayOrdersCount} order
-                </span>
-              </p>
-            </div>
-          </div>
-
           {/* KONTEN TAB AKTIF */}
           {activeTab === "dashboard" && (
             <CashierOverviewTab
               data={data}
-              cashierName={cashierUser.name}
+              cashierId={cashierUser.id}
               onNavigateTab={(tab) => setActiveTab(tab)}
-              onOpenCashModal={(ord) => setCashModalOrder(ord)}
             />
           )}
 
@@ -702,14 +566,6 @@ export function CashierDashboardShell({
               onOpenCashModal={(ord) => setCashModalOrder(ord)}
             />
           )}
-
-          {activeTab === "stock" && (
-            <CashierStockTab
-              categories={data.categories}
-              products={data.products}
-              searchQuery={searchQuery}
-            />
-          )}
         </main>
       </div>
 
@@ -747,13 +603,6 @@ export function CashierDashboardShell({
           onClose={() => setReceiptModalOrder(null)}
         />
       )}
-      {/* =====================================================================
-       * MODAL STATUS DISTRIBUTED DATABASE CLUSTER
-       * =================================================================== */}
-      <DistributedDatabaseModal
-        isOpen={dbModalOpen}
-        onClose={() => setDbModalOpen(false)}
-      />
     </div>
   );
 }

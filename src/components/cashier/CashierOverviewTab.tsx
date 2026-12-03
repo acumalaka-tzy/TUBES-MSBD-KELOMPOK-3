@@ -1,327 +1,219 @@
 "use client";
 
 import React from "react";
-import {
-  AlertTriangle,
-  Banknote,
-  Boxes,
-  CheckCircle2,
-  Clock,
-  Coffee,
-  ExternalLink,
-  Flame,
-  LayoutDashboard,
-  Plus,
-  QrCode,
-  Receipt,
-  ShoppingBag,
-  TrendingUp,
-  User,
-  Utensils,
-  XCircle,
-} from "lucide-react";
+import { Calendar } from "lucide-react";
 import { formatRupiah } from "@/lib/utils";
-import type { CashierDashboardPayload, CashierOrder, CashierTabKey } from "@/lib/cashier/types";
+import type { CashierDashboardPayload, CashierTabKey } from "@/lib/cashier/types";
 
 interface CashierOverviewTabProps {
   data: CashierDashboardPayload;
-  cashierName: string;
+  cashierId: string;
   onNavigateTab: (tab: CashierTabKey) => void;
-  onOpenCashModal: (order: CashierOrder) => void;
+}
+
+function formatTodayDate(): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date());
+}
+
+function formatTransactionTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "-";
+  }
+}
+
+function getMethodLabel(method: string): string {
+  if (method === "CASH") return "Tunai";
+  if (method === "QRIS") return "QRIS";
+  if (method === "VIRTUAL_ACCOUNT") return "Virtual Account";
+  return method;
 }
 
 export function CashierOverviewTab({
   data,
-  cashierName,
+  cashierId,
   onNavigateTab,
-  onOpenCashModal,
 }: CashierOverviewTabProps) {
-  const { orders, tables, products, categories } = data;
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
-  // Kalkulasi Metrik Shift Kasir
-  const paidOrders = orders.filter((o) => o.payment.status === "PAID");
-  const pendingOrders = orders.filter(
-    (o) =>
-      o.status !== "CANCELLED" &&
-      o.status !== "COMPLETED" &&
-      (o.payment.status === "UNPAID" || o.payment.status === "PENDING"),
-  );
-  const preparingOrders = orders.filter((o) => o.status === "PREPARING");
+  // Filter transaksi pribadi Kasir berdasarkan tanggal kalender hari ini dan waktu pembayaran berhasil (paid_at).
+  // Pesanan yang belum dibayar atau pesanan QR Customer tanpa kasir (cashierId null) tidak dihitung.
+  const cashierPaidToday = data.orders
+    .filter((o) => {
+      if (o.status === "CANCELLED") return false;
+      if (o.payment.status !== "PAID" || !o.payment.paidAt) return false;
+      if (o.payment.cashierId !== cashierId) return false;
 
-  const totalRevenue = paidOrders.reduce((sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0), 0);
-  const cashRevenue = paidOrders
+      const paidDate = new Date(o.payment.paidAt);
+      return paidDate >= startOfToday && paidDate <= endOfToday;
+    })
+    .sort((a, b) => {
+      const timeA = a.payment.paidAt ? new Date(a.payment.paidAt).getTime() : 0;
+      const timeB = b.payment.paidAt ? new Date(b.payment.paidAt).getTime() : 0;
+      return timeB - timeA;
+    });
+
+  const totalTransactions = cashierPaidToday.length;
+
+  const getPaidAmount = (o: (typeof cashierPaidToday)[number]) =>
+    Number(o.totalAmount || o.payment?.amountPaid) || 0;
+
+  const totalIncome = cashierPaidToday.reduce((sum, o) => sum + getPaidAmount(o), 0);
+  const cashIncome = cashierPaidToday
     .filter((o) => o.payment.method === "CASH")
-    .reduce((sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0), 0);
-  const nonCashRevenue = paidOrders
+    .reduce((sum, o) => sum + getPaidAmount(o), 0);
+  const nonCashIncome = cashierPaidToday
     .filter((o) => o.payment.method !== "CASH")
-    .reduce((sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0), 0);
+    .reduce((sum, o) => sum + getPaidAmount(o), 0);
 
-  const activeTables = tables.filter((t) => t.isActive);
-  const occupiedTables = activeTables.filter((t) => t.status === "OCCUPIED");
-
-  // Menu Habis / Kritis
-  const outOfStockProducts = products.filter((p) => !p.isAvailable || p.availableQty <= 0);
-  const lowStockProducts = products.filter(
-    (p) => p.isAvailable && p.availableQty > 0 && p.availableQty <= p.minThreshold,
-  );
+  const recentTransactions = cashierPaidToday.slice(0, 6);
 
   return (
-    <div className="space-y-6">
-      {/* 1. Header Banner Shift Kasir */}
-      <div className="rounded-2xl border border-border bg-white p-5 shadow-xs">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-lg font-black tracking-tight text-foreground">
-              Dashboard Operasional Kasir
-            </h3>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigateTab("pos")}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.99] cursor-pointer"
-            >
-              <Plus className="size-4" />
-              <span>Buka Terminal POS</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab("queue")}
-              className="inline-flex items-center gap-2 rounded-xl border border-border bg-secondary-bg px-3.5 py-2.5 text-xs font-bold text-foreground transition hover:bg-border/60 active:scale-[0.99] cursor-pointer"
-            >
-              <Clock className="size-4 text-primary" />
-              <span>Antrean Pesanan ({orders.filter((o) => !["COMPLETED", "CANCELLED"].includes(o.status)).length})</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Grid 4 Kartu Metrik Kasir */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Total Transaksi Lunas */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Total Transaksi Selesai</span>
-            <div className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Receipt className="size-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-black text-foreground">{paidOrders.length}</p>
-          <span className="font-mono text-xs font-bold text-emerald-600">
-            {formatRupiah(totalRevenue)} omzet shift
-          </span>
-        </div>
-
-        {/* Uang Tunai di Laci Kasir */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Uang Fisik Kas (Tunai)</span>
-            <div className="flex size-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-700">
-              <Banknote className="size-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono text-xl sm:text-2xl font-black text-amber-900">
-            {formatRupiah(cashRevenue)}
+    <div className="space-y-8 py-1">
+      {/* 1. Header Minimalis */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0E2A2E]">
+            Dashboard Kasir
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Ringkasan operasional dan transaksi hari ini.
           </p>
-          <span className="text-[11px] text-muted-foreground">
-            Wajib ada di laci kasir saat setoran
-          </span>
         </div>
 
-        {/* Penerimaan Non-Tunai / Midtrans */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Non-Tunai (Midtrans)</span>
-            <div className="flex size-8 items-center justify-center rounded-xl bg-sky-500/10 text-sky-700">
-              <span className="font-mono text-[10px] font-black">PAY</span>
+        <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-white px-3.5 py-2 text-xs font-medium text-foreground">
+          <Calendar className="h-4 w-4 text-muted-foreground" aria-hidden />
+          <span>{formatTodayDate()}</span>
+        </div>
+      </header>
+
+      {/* 2. Ringkasan Hari Ini */}
+      <section aria-labelledby="ringkasan-hari-ini" className="space-y-3.5">
+        <h2 id="ringkasan-hari-ini" className="text-sm font-semibold text-foreground">
+          Ringkasan Hari Ini
+        </h2>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-border bg-white p-5">
+            <div className="border-l-[3px] border-[#0E2A2E] pl-3.5">
+              <p className="text-xs font-medium text-muted-foreground">Total Transaksi</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-foreground">
+                {totalTransactions}
+              </p>
             </div>
           </div>
-          <p className="mt-2 font-mono text-xl sm:text-2xl font-black text-sky-800">
-            {formatRupiah(nonCashRevenue)}
-          </p>
-          <span className="text-[11px] text-muted-foreground">Settlement gateway Midtrans</span>
-        </div>
 
-        {/* Okupansi Meja Dine-In */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Okupansi Meja</span>
-            <div className="flex size-8 items-center justify-center rounded-xl bg-purple-500/10 text-purple-700">
-              <Utensils className="size-4" />
+          <div className="rounded-xl border border-border bg-white p-5">
+            <div className="border-l-[3px] border-[#0E2A2E] pl-3.5">
+              <p className="text-xs font-medium text-muted-foreground">Total Pemasukan</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-foreground">
+                {formatRupiah(totalIncome)}
+              </p>
             </div>
           </div>
-          <p className="mt-2 font-mono text-2xl font-black text-foreground">
-            {occupiedTables.length}{" "}
-            <span className="text-xs text-muted-foreground font-normal">
-              / {activeTables.length} Meja
-            </span>
-          </p>
-          <span className="text-[11px] text-muted-foreground">
-            {activeTables.length - occupiedTables.length} meja kosong siap pakai
-          </span>
-        </div>
-      </div>
 
-      {/* 3. Dua Kolom: Pesanan Butuh Pelunasan & Alert Stok Menu */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Kolom Kiri: Pesanan Menunggu Pembayaran Tunai */}
-        <div className="rounded-2xl border border-border bg-white p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-border/80">
-              <div className="flex items-center gap-2">
-                <div className="size-2 rounded-full bg-amber-500 animate-ping" />
-                <h4 className="text-sm font-extrabold text-foreground">
-                  Menunggu Pembayaran Kasir ({pendingOrders.length})
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("queue")}
-                className="text-xs font-bold text-primary hover:underline cursor-pointer"
-              >
-                Lihat Semua Antrean →
-              </button>
+          <div className="rounded-xl border border-border bg-white p-5">
+            <div className="border-l-[3px] border-border pl-3.5">
+              <p className="text-xs font-medium text-muted-foreground">Tunai</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-foreground">
+                {formatRupiah(cashIncome)}
+              </p>
             </div>
+          </div>
 
-            <div className="mt-3 space-y-2.5">
-              {pendingOrders.length === 0 ? (
-                <div className="py-8 text-center text-muted-foreground">
-                  <CheckCircle2 className="mx-auto size-7 text-emerald-500 mb-1.5" />
-                  <p className="text-xs font-bold text-foreground">Semua Pesanan Sudah Lunas</p>
-                  <p className="text-[11px] text-muted-foreground">Tidak ada pesanan menggantung yang belum dibayar.</p>
-                </div>
-              ) : (
-                pendingOrders.slice(0, 4).map((order) => (
-                  <div
-                    key={order.id}
-                    className="flex items-center justify-between rounded-xl border border-border bg-[#F4F7F6]/60 p-3"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-black text-foreground">
-                          {order.orderNumber}
+          <div className="rounded-xl border border-border bg-white p-5">
+            <div className="border-l-[3px] border-border pl-3.5">
+              <p className="text-xs font-medium text-muted-foreground">Non-Tunai</p>
+              <p className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-foreground">
+                {formatRupiah(nonCashIncome)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Transaksi Terbaru */}
+      <section
+        aria-labelledby="transaksi-terbaru"
+        className="rounded-xl border border-border bg-white"
+      >
+        <div className="flex items-center justify-between border-b border-border px-5 py-4">
+          <h2 id="transaksi-terbaru" className="text-sm font-semibold text-foreground">
+            Transaksi Terbaru
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigateTab("history")}
+            className="cursor-pointer text-xs font-semibold text-[#0E2A2E] hover:underline"
+          >
+            Lihat Semua &rarr;
+          </button>
+        </div>
+
+        {recentTransactions.length === 0 ? (
+          <div className="px-5 py-12 text-center">
+            <p className="text-sm font-medium text-foreground">
+              Belum ada transaksi lunas yang Anda tangani hari ini
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Transaksi POS maupun konfirmasi tunai hari ini akan tercatat di sini.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-border/70 text-xs font-medium text-muted-foreground">
+                  <th className="px-5 py-3">No. Pesanan</th>
+                  <th className="px-5 py-3">Waktu</th>
+                  <th className="px-5 py-3">Metode</th>
+                  <th className="px-5 py-3 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {recentTransactions.map((tx) => {
+                  const isCash = tx.payment.method === "CASH";
+                  return (
+                    <tr key={tx.id} className="hover:bg-[#F4F7F6]/60">
+                      <td className="px-5 py-3.5 font-mono text-xs font-semibold text-foreground">
+                        {tx.orderNumber}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-muted-foreground">
+                        {tx.payment.paidAt ? formatTransactionTime(tx.payment.paidAt) : "-"}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-block rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isCash
+                              ? "bg-emerald-500/10 text-emerald-800"
+                              : "bg-[#0E2A2E]/8 text-[#0E2A2E]"
+                          }`}
+                        >
+                          {getMethodLabel(tx.payment.method)}
                         </span>
-                        <span className="rounded bg-amber-100 px-1.5 py-0.2 font-mono text-[9px] font-bold text-amber-800">
-                          {order.serviceType === "DINE_IN" ? `Meja ${order.tableNumber || "-"}` : "Takeaway"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] font-medium text-muted-foreground mt-0.5">
-                        {order.customerName} • {order.items.length} item •{" "}
-                        <strong className="text-foreground">{formatRupiah(order.totalAmount)}</strong>
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenCashModal(order)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-2xs hover:bg-emerald-700 transition cursor-pointer"
-                    >
-                      <Banknote className="size-3.5" />
-                      <span>Bayar</span>
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
+                      </td>
+                      <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-foreground">
+                        {formatRupiah(getPaidAmount(tx))}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-
-          {pendingOrders.length > 4 && (
-            <div className="mt-3 text-center border-t border-border/60 pt-2">
-              <span className="text-[11px] text-muted-foreground">
-                + {pendingOrders.length - 4} pesanan menunggu pembayaran lainnya
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Kolom Kanan: Peringatan Ketersediaan Menu & Stok */}
-        <div className="rounded-2xl border border-border bg-white p-5 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-border/80">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="size-4 text-rose-600" />
-                <h4 className="text-sm font-extrabold text-foreground">
-                  Peringatan Stok Menu
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("stock")}
-                className="text-xs font-bold text-primary hover:underline cursor-pointer"
-              >
-                Cek Tabel Stok →
-              </button>
-            </div>
-
-            <div className="mt-3 space-y-2.5">
-              {outOfStockProducts.length === 0 && lowStockProducts.length === 0 ? (
-                <div className="py-8 text-center text-muted-foreground">
-                  <CheckCircle2 className="mx-auto size-7 text-emerald-500 mb-1.5" />
-                  <p className="text-xs font-bold text-foreground">Semua Stok Porsi Aman</p>
-                  <p className="text-[11px] text-muted-foreground">Tidak ada menu yang habis atau melewati batas minimum.</p>
-                </div>
-              ) : (
-                <>
-                  {/* Menu Habis */}
-                  {outOfStockProducts.slice(0, 3).map((prod) => (
-                    <div
-                      key={prod.id}
-                      className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50/50 p-2.5"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <span className="rounded bg-red-100 px-1.5 py-0.2 text-[9px] font-black text-red-700 uppercase">
-                          Habis (0 Porsi)
-                        </span>
-                        <p className="truncate text-xs font-bold text-foreground mt-0.5">
-                          {prod.name}
-                        </p>
-                      </div>
-                      <span className="font-mono text-xs font-black text-red-700 shrink-0">
-                        0 Sisa
-                      </span>
-                    </div>
-                  ))}
-
-                  {/* Menu Menipis */}
-                  {lowStockProducts.slice(0, 2).map((prod) => (
-                    <div
-                      key={prod.id}
-                      className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50/50 p-2.5"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[9px] font-black text-amber-800 uppercase">
-                          Stok Menipis
-                        </span>
-                        <p className="truncate text-xs font-bold text-foreground mt-0.5">
-                          {prod.name}
-                        </p>
-                      </div>
-                      <span className="font-mono text-xs font-black text-amber-800 shrink-0">
-                        {prod.availableQty} Porsi
-                      </span>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3">
-            <span className="text-[11px] text-muted-foreground">
-              Total {products.length} menu aktif terdaftar
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigateTab("pos")}
-              className="text-xs font-extrabold text-primary hover:underline cursor-pointer"
-            >
-              Mulai Input Order POS →
-            </button>
-          </div>
-        </div>
-      </div>
+        )}
+      </section>
     </div>
   );
 }
-

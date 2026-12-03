@@ -36,6 +36,8 @@ export const config = {
   matcher: [
     "/admin/:path*",
     "/cashier/:path*",
+    "/chef",
+    "/chef/:path*",
     "/account",
     "/account/:path*",
     "/login",

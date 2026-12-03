@@ -18,7 +18,9 @@ async function AccountSettingsContent() {
       ? "Kembali ke Panel Admin"
       : session.role === "CASHIER"
         ? "Kembali ke POS Kasir"
-        : "Kembali ke Beranda";
+        : session.role === "CHEF"
+          ? "Kembali ke Dashboard Dapur"
+          : "Kembali ke Beranda";
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-secondary-bg px-4 py-8 sm:py-10">

@@ -381,7 +381,6 @@ export function AdminDashboardShell({
             >
               <Database className="h-3 w-3" />
               <span>{dataSource === "database" ? "Distributed DB Aktif" : "Memori"}</span>
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
             </button>
 
             {/* Tombol Logout */}
