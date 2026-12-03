@@ -40,8 +40,8 @@ export const INITIAL_MOCK_USERS: MockUserRecord[] = [
   },
   {
     id: "usr-cashier-001",
-    name: "Kasir Shift Pagi Sore",
-    email: "cashier@gmail.com",
+    name: "Kasir 1",
+    email: "kasir1@gmail.com",
     phone: "0898777621",
     // bcrypt hash untuk "kasir123"
     password_hash: "$2b$10$wo03NfpO26M5m5p.yYfx1.TMccZxwRiMLwxAi3SzqC8awICMk2SxW",
@@ -51,8 +51,8 @@ export const INITIAL_MOCK_USERS: MockUserRecord[] = [
   },
   {
     id: "usr-cashier-002",
-    name: "Kasir Shift Sore Malam",
-    email: "cashier1@gmail.com",
+    name: "Kasir 2",
+    email: "kasir2@gmail.com",
     phone: "0877663244",
     // bcrypt hash untuk "kasir123"
     password_hash: "$2b$10$wo03NfpO26M5m5p.yYfx1.TMccZxwRiMLwxAi3SzqC8awICMk2SxW",
