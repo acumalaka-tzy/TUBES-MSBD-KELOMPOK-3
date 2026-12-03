@@ -296,25 +296,6 @@ export function CashierDashboardShell({
                 </button>
               );
             })}
-
-            <div className="mt-2 space-y-1 border-t border-white/10 pt-2">
-              <Link
-                href="/account"
-                className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white/75 transition-all hover:bg-white/10 hover:text-white"
-              >
-                <KeyRound className="h-4 w-4 text-white/70" />
-                <span>Pengaturan Akun</span>
-              </Link>
-              <form action={logoutAction}>
-                <button
-                  type="submit"
-                  className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-bold text-red-300 transition-all hover:bg-red-500/20 hover:text-red-200"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span>Keluar</span>
-                </button>
-              </form>
-            </div>
           </nav>
         </div>
 
