@@ -365,12 +365,19 @@ export function CashierDashboardShell({
               </button>
 
               <div className="min-w-0">
-                <h2 className="truncate text-sm font-black tracking-tight text-foreground sm:text-lg">
-                  Shift Operasional Kasir — {cashierUser.name}
+                <h2 className="truncate text-sm font-bold tracking-tight text-[#0E2A2E] sm:text-base">
+                  {activeTab === "dashboard"
+                    ? "Dashboard Kasir"
+                    : activeTab === "queue"
+                      ? "Antrean Kasir"
+                      : activeTab === "pos"
+                        ? "POS Kasir"
+                        : activeTab === "tables"
+                          ? "Status Meja"
+                          : activeTab === "history"
+                            ? "Riwayat Transaksi"
+                            : "Stok Menu"}
                 </h2>
-                <p className="line-clamp-1 text-[11px] text-muted-foreground sm:text-xs">
-                  Pantau antrean pesanan real-time, input POS manual, konfirmasi tunai, dan cetak struk.
-                </p>
               </div>
             </div>
           </div>

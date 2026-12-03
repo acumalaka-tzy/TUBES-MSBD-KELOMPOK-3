@@ -582,11 +582,13 @@ export async function updateOrderStatusCashierAction(input: {
   orderNumber: string;
   nextStatus: string;
   releaseTable?: boolean;
+  reason?: string;
 }): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
     const staff = await requireCashierOrAdmin();
     const orderNumber = input.orderNumber.trim();
     const nextStatus = input.nextStatus.trim().toUpperCase();
+    const cancelReason = input.reason?.trim() || "";
 
     if (!VALID_ORDER_STATUSES.has(nextStatus)) {
       return { success: false, error: "Status pesanan tidak valid." };
@@ -596,6 +598,13 @@ export async function updateOrderStatusCashierAction(input: {
       return {
         success: false,
         error: "Kasir tidak diizinkan mengubah status menjadi PREPARING atau READY. Proses produksi dikelola oleh Chef/Dapur.",
+      };
+    }
+
+    if (nextStatus === "CANCELLED" && cancelReason.length < 3) {
+      return {
+        success: false,
+        error: "Alasan pembatalan wajib diisi minimal 3 karakter.",
       };
     }
 
@@ -652,7 +661,7 @@ export async function updateOrderStatusCashierAction(input: {
                       available_after: availAfter,
                       reserved_before: stock.reserved_qty,
                       reserved_after: resAfter,
-                      reason: `Pembatalan pesanan ${orderNumber} oleh kasir`,
+                      reason: cancelReason || `Pembatalan pesanan ${orderNumber} oleh kasir`,
                     },
                   });
                 }
@@ -683,7 +692,8 @@ export async function updateOrderStatusCashierAction(input: {
             entityId: order.id,
             action: `UPDATE_ORDER_STATUS_${nextStatus}`,
             oldData: { order_number: orderNumber, status: prevStatus },
-            newData: { order_number: orderNumber, status: nextStatus },
+            newData: { order_number: orderNumber, status: nextStatus, ...(cancelReason ? { reason: cancelReason } : {}) },
+            reason: cancelReason || undefined,
           });
 
           safeRevalidateAll();

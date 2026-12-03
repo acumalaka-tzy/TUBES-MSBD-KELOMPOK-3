@@ -1,31 +1,16 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import React, { useState, useTransition } from "react";
 import {
-  BellRing,
-  CheckCircle2,
-  ChefHat,
-  Clock,
-  Coffee,
-  Banknote,
-  Printer,
-  QrCode,
-  Sparkles,
-  Utensils,
-  ShoppingBag,
-  XCircle,
-  Volume2,
-  ArrowRight,
-  User,
-  Phone,
-  FileText,
-  RefreshCw,
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  Search,
+  X,
 } from "lucide-react";
 import type { CashierOrder, QueueFilterKey } from "@/lib/cashier/types";
-import {
-  updateOrderStatusCashierAction,
-} from "@/app/actions/cashier";
-import { simulatePaymentSuccess, checkMidtransStatusAction } from "@/actions/payments";
+import { updateOrderStatusCashierAction } from "@/app/actions/cashier";
+import { checkMidtransStatusAction } from "@/actions/payments";
 
 interface CashierQueueTabProps {
   orders: CashierOrder[];
@@ -37,65 +22,106 @@ interface CashierQueueTabProps {
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
 
+const MAX_VISIBLE_ITEMS = 4;
+
 function formatRupiah(amount: number | null | undefined): string {
   const val = typeof amount === "number" && !Number.isNaN(amount) && Number.isFinite(amount) ? amount : 0;
   return `Rp ${Math.round(val).toLocaleString("id-ID")}`;
 }
 
-function formatTimeAgo(iso: string): string {
+function formatTodayDate(): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date());
+}
+
+function formatOrderTime(iso: string): string {
   try {
-    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-    if (diffSec < 60) return "Baru saja";
-    const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin} menit lalu`;
-    const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr} jam lalu`;
-    return new Date(iso).toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "short",
+    return new Date(iso).toLocaleTimeString("id-ID", {
       hour: "2-digit",
       minute: "2-digit",
     });
   } catch {
-    return iso;
+    return "-";
   }
 }
 
-const ORDER_STATUS_META: Record<
-  string,
-  { label: string; badgeClass: string; dotClass: string }
-> = {
-  PENDING: {
-    label: "Menunggu Konfirmasi",
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-800",
-    dotClass: "bg-amber-500",
-  },
-  CONFIRMED: {
-    label: "Dikonfirmasi",
-    badgeClass: "border-blue-500/30 bg-blue-500/10 text-blue-800",
-    dotClass: "bg-blue-500",
-  },
-  PREPARING: {
-    label: "Sedang Disiapkan",
-    badgeClass: "border-purple-500/30 bg-purple-500/10 text-purple-800",
-    dotClass: "bg-purple-500",
-  },
-  READY: {
-    label: "Siap Saji",
-    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-800",
-    dotClass: "bg-emerald-500",
-  },
-  COMPLETED: {
-    label: "Selesai",
-    badgeClass: "border-neutral-400/30 bg-neutral-200/70 text-neutral-700",
-    dotClass: "bg-neutral-500",
-  },
-  CANCELLED: {
-    label: "Dibatalkan",
-    badgeClass: "border-red-500/30 bg-red-500/10 text-red-800",
-    dotClass: "bg-red-500",
-  },
-};
+function getOrderStatusDisplay(status: string): { label: string; className: string } {
+  switch (status) {
+    case "PENDING":
+      return {
+        label: "PENDING_PAYMENT",
+        className: "bg-amber-500/10 text-amber-800 border-amber-500/25",
+      };
+    case "CONFIRMED":
+      return {
+        label: "CONFIRMED",
+        className: "bg-sky-500/10 text-sky-800 border-sky-500/25",
+      };
+    case "PREPARING":
+      return {
+        label: "PREPARING",
+        className: "bg-[#0E2A2E]/10 text-[#0E2A2E] border-[#0E2A2E]/20",
+      };
+    case "READY":
+      return {
+        label: "READY",
+        className: "bg-emerald-500/10 text-emerald-800 border-emerald-500/25",
+      };
+    case "COMPLETED":
+      return {
+        label: "COMPLETED",
+        className: "bg-neutral-100 text-neutral-700 border-neutral-300/70",
+      };
+    case "CANCELLED":
+      return {
+        label: "CANCELLED",
+        className: "bg-red-500/10 text-red-700 border-red-500/25",
+      };
+    default:
+      return {
+        label: status,
+        className: "bg-neutral-100 text-neutral-700 border-neutral-300/70",
+      };
+  }
+}
+
+function getPaymentStatusDisplay(status: string): { label: string; className: string } {
+  switch (status) {
+    case "PAID":
+      return {
+        label: "PAID",
+        className: "bg-emerald-500/10 text-emerald-800 border-emerald-500/25",
+      };
+    case "REFUNDED":
+      return {
+        label: "REFUNDED",
+        className: "bg-neutral-100 text-neutral-700 border-neutral-300/70",
+      };
+    default:
+      return {
+        label: "UNPAID",
+        className: "bg-amber-500/10 text-amber-800 border-amber-500/25",
+      };
+  }
+}
+
+function getMethodLabel(method: string): string {
+  if (method === "CASH") return "Tunai";
+  if (method === "QRIS") return "QRIS";
+  if (method === "VIRTUAL_ACCOUNT") return "Virtual Account";
+  return method;
+}
+
+function getOrderPriority(order: CashierOrder): number {
+  if (order.status === "READY") return 1;
+  if (order.status === "PENDING" || (order.payment.status === "UNPAID" && order.status !== "CANCELLED" && order.status !== "COMPLETED")) return 2;
+  if (order.status === "CONFIRMED" || order.status === "PREPARING") return 3;
+  return 4;
+}
 
 export function CashierQueueTab({
   orders,
@@ -103,106 +129,132 @@ export function CashierQueueTab({
   onOpenCashModal,
   onOpenReceiptModal,
   onRefreshData,
-  onPlayAudioAlert,
   onNotify,
 }: CashierQueueTabProps) {
-  const [activeFilter, setActiveFilter] = useState<QueueFilterKey>("action");
+  const [activeFilter, setActiveFilter] = useState<QueueFilterKey>("all");
   const [sourceFilter, setSourceFilter] = useState<"ALL" | "WEB" | "POS">("ALL");
-  const [confirmCancelOrderNo, setConfirmCancelOrderNo] = useState<string | null>(null);
+  const [localSearch, setLocalSearch] = useState<string>("");
+  const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
+  const [detailOrder, setDetailOrder] = useState<CashierOrder | null>(null);
+  const [cancelTargetOrder, setCancelTargetOrder] = useState<CashierOrder | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>("");
   const [pendingOrderNo, setPendingOrderNo] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  // Hitung jumlah tiap kelompok antrean Kasir (4 kelompok utama + semua)
-  const counts = {
-    action: orders.filter(
-      (o) =>
-        o.status !== "COMPLETED" &&
-        o.status !== "CANCELLED" &&
-        (o.status === "PENDING" || o.payment.status === "UNPAID"),
-    ).length,
-    preparing: orders.filter(
-      (o) =>
-        (o.status === "CONFIRMED" || o.status === "PREPARING") &&
-        o.payment.status === "PAID",
-    ).length,
-    ready: orders.filter((o) => o.status === "READY").length,
-    done: orders.filter((o) => o.status === "COMPLETED" || o.status === "CANCELLED").length,
-    all: orders.length,
+  const effectiveQuery = (localSearch || searchQuery).trim().toLowerCase();
+
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  // Hitung ringkasan & jumlah per filter sesuai database
+  const waitingPaymentCount = orders.filter(
+    (o) =>
+      o.status !== "COMPLETED" &&
+      o.status !== "CANCELLED" &&
+      (o.status === "PENDING" || o.payment.status === "UNPAID"),
+  ).length;
+  const processingCount = orders.filter(
+    (o) => (o.status === "CONFIRMED" || o.status === "PREPARING") && o.payment.status === "PAID",
+  ).length;
+  const readyCount = orders.filter((o) => o.status === "READY").length;
+  const doneCount = orders.filter(
+    (o) => o.status === "COMPLETED" || o.status === "CANCELLED",
+  ).length;
+  const completedTodayCount = orders.filter(
+    (o) => o.status === "COMPLETED" && new Date(o.createdAt) >= startOfToday,
+  ).length;
+
+  const filteredOrders = orders
+    .filter((o) => {
+      if (sourceFilter !== "ALL" && o.source !== sourceFilter) return false;
+
+      if (effectiveQuery) {
+        const matchNo = o.orderNumber.toLowerCase().includes(effectiveQuery);
+        const matchName = o.customerName.toLowerCase().includes(effectiveQuery);
+        const matchTable = (o.tableNumber ?? "").toLowerCase().includes(effectiveQuery);
+        if (!matchNo && !matchName && !matchTable) return false;
+      }
+
+      if (activeFilter === "action") {
+        return (
+          o.status !== "COMPLETED" &&
+          o.status !== "CANCELLED" &&
+          (o.status === "PENDING" || o.payment.status === "UNPAID")
+        );
+      }
+      if (activeFilter === "preparing") {
+        return (o.status === "CONFIRMED" || o.status === "PREPARING") && o.payment.status === "PAID";
+      }
+      if (activeFilter === "ready") {
+        return o.status === "READY";
+      }
+      if (activeFilter === "done") {
+        return o.status === "COMPLETED" || o.status === "CANCELLED";
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const pA = getOrderPriority(a);
+      const pB = getOrderPriority(b);
+      if (pA !== pB) return pA - pB;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+
+  const toggleExpandItems = (orderId: string) => {
+    setExpandedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(orderId)) {
+        next.delete(orderId);
+      } else {
+        next.add(orderId);
+      }
+      return next;
+    });
   };
 
-  // Filter pesanan berdasarkan tab, source, dan kata kunci pencarian
-  const filteredOrders = orders.filter((o) => {
-    if (sourceFilter !== "ALL" && o.source !== sourceFilter) return false;
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchNo = o.orderNumber.toLowerCase().includes(q);
-      const matchName = o.customerName.toLowerCase().includes(q);
-      const matchPhone = o.customerPhone.toLowerCase().includes(q);
-      const matchTable = o.tableNumber?.toLowerCase().includes(q) ?? false;
-      const matchItem = o.items.some((i) => i.name.toLowerCase().includes(q));
-      if (!matchNo && !matchName && !matchPhone && !matchTable && !matchItem) return false;
-    }
-
-    if (activeFilter === "action") {
-      return (
-        o.status !== "COMPLETED" &&
-        o.status !== "CANCELLED" &&
-        (o.status === "PENDING" || o.payment.status === "UNPAID")
-      );
-    }
-    if (activeFilter === "preparing") {
-      return (
-        (o.status === "CONFIRMED" || o.status === "PREPARING") &&
-        o.payment.status === "PAID"
-      );
-    }
-    if (activeFilter === "ready") {
-      return o.status === "READY";
-    }
-    if (activeFilter === "done") {
-      return o.status === "COMPLETED" || o.status === "CANCELLED";
-    }
-    return true;
-  });
-
-  const handleQuickStatusUpdate = (
-    orderNumber: string,
-    nextStatus: string,
-    releaseTable = false,
-  ) => {
-    setPendingOrderNo(orderNumber);
+  const handleCompleteOrder = (order: CashierOrder) => {
+    setPendingOrderNo(order.orderNumber);
     startTransition(async () => {
       const res = await updateOrderStatusCashierAction({
-        orderNumber,
-        nextStatus,
-        releaseTable,
+        orderNumber: order.orderNumber,
+        nextStatus: "COMPLETED",
+        releaseTable: true,
       });
       setPendingOrderNo(null);
-      setConfirmCancelOrderNo(null);
-
       if (res.success) {
-        onNotify(res.message || `Status ${orderNumber} diperbarui ke ${nextStatus}.`, "success");
+        onNotify(res.message || `Pesanan ${order.orderNumber} selesai.`, "success");
         await onRefreshData();
       } else {
-        onNotify(res.error || "Gagal memperbarui status pesanan.", "error");
+        onNotify(res.error || "Gagal menyelesaikan pesanan.", "error");
       }
     });
   };
 
-  const handleSimulateWebhookPaid = (orderNumber: string) => {
-    setPendingOrderNo(orderNumber);
+  const handleCancelSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetOrder) return;
+    if (cancelReason.trim().length < 3) {
+      onNotify("Alasan pembatalan wajib diisi minimal 3 karakter.", "error");
+      return;
+    }
+
+    const targetNo = cancelTargetOrder.orderNumber;
+    setPendingOrderNo(targetNo);
     startTransition(async () => {
-      const res = await simulatePaymentSuccess(orderNumber);
+      const res = await updateOrderStatusCashierAction({
+        orderNumber: targetNo,
+        nextStatus: "CANCELLED",
+        releaseTable: true,
+        reason: cancelReason.trim(),
+      });
       setPendingOrderNo(null);
+      setCancelTargetOrder(null);
+      setCancelReason("");
       if (res.success) {
-        onNotify(
-          `Webhook Pembayaran Digital (${orderNumber}) terverifikasi LUNAS! Status otomatis CONFIRMED.`,
-          "success",
-        );
+        onNotify(res.message || `Pesanan ${targetNo} dibatalkan.`, "success");
         await onRefreshData();
       } else {
-        onNotify(res.error || "Gagal menyimulasikan webhook pembayaran.", "error");
+        onNotify(res.error || "Gagal membatalkan pesanan.", "error");
       }
     });
   };
@@ -214,420 +266,463 @@ export function CashierQueueTab({
       setPendingOrderNo(null);
       if (res.success) {
         if (res.paymentStatus === "PAID") {
-          onNotify(
-            `Pembayaran Midtrans (${orderNumber}) LUNAS! Status pesanan otomatis CONFIRMED.`,
-            "success",
-          );
+          onNotify(`Pembayaran QRIS (${orderNumber}) LUNAS. Pesanan diteruskan ke dapur.`, "success");
           await onRefreshData();
         } else {
           onNotify(
-            `Status Midtrans (${orderNumber}): ${res.midtransStatus?.toUpperCase() || "PENDING"} (Belum Lunas).`,
+            `Status QRIS (${orderNumber}): ${res.midtransStatus?.toUpperCase() || "PENDING"}.`,
             "info",
           );
         }
       } else {
-        onNotify(res.error || "Gagal mengecek status ke Midtrans.", "error");
+        onNotify(res.error || "Gagal memeriksa status pembayaran.", "error");
       }
     });
   };
 
-  const filterTabs: {
-    key: QueueFilterKey;
-    label: string;
-    count: number;
-    badgeTone: string;
-  }[] = [
-      {
-        key: "action",
-        label: "Menunggu Pembayaran",
-        count: counts.action,
-        badgeTone: "bg-amber-500 text-white",
-      },
-      {
-        key: "preparing",
-        label: "Diproses Dapur",
-        count: counts.preparing,
-        badgeTone: "bg-purple-600 text-white",
-      },
-      {
-        key: "ready",
-        label: "Siap Disajikan",
-        count: counts.ready,
-        badgeTone: "bg-emerald-600 text-white",
-      },
-      {
-        key: "done",
-        label: "Selesai",
-        count: counts.done,
-        badgeTone: "bg-neutral-500 text-white",
-      },
-      {
-        key: "all",
-        label: "Semua",
-        count: counts.all,
-        badgeTone: "bg-[#0E2A2E] text-white",
-      },
-    ];
+  const filterTabs: { key: QueueFilterKey; label: string; count: number }[] = [
+    { key: "all", label: "Semua", count: orders.length },
+    { key: "action", label: "Menunggu Bayar", count: waitingPaymentCount },
+    { key: "preparing", label: "Diproses", count: processingCount },
+    { key: "ready", label: "Siap Disajikan", count: readyCount },
+    { key: "done", label: "Selesai", count: doneCount },
+  ];
 
   return (
-    <div className="space-y-5">
-      {/* Header Control Bar: Filter Tabs & Audio Alert Demo */}
-      <div className="rounded-2xl border border-border bg-white p-3.5 shadow-xs sm:p-5">
-        <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Tab Filter Utama sesuai Checklist */}
-          <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
-            {filterTabs.map((tab) => {
-              const active = activeFilter === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveFilter(tab.key)}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-all sm:px-3.5 sm:py-2.5 ${active
-                      ? "bg-[#0E2A2E] text-white shadow-sm"
-                      : "border border-border bg-[#F4F7F6] text-foreground hover:bg-muted"
-                    }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-black ${active ? "bg-primary text-white" : tab.badgeTone
-                      }`}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
+    <div className="space-y-6">
+      {/* 1. Header Antrean Kasir */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-bold tracking-tight text-[#0E2A2E]">
+          Antrean Kasir
+        </h1>
+        <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-white px-3.5 py-2 text-xs font-medium text-foreground">
+          <Calendar className="h-4 w-4 text-muted-foreground" />
+          <span>{formatTodayDate()}</span>
+        </div>
+      </div>
+
+      {/* 2. Ringkasan Pesanan Horizontal */}
+      <div className="grid grid-cols-2 divide-y divide-border rounded-xl border border-border bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="px-5 py-3.5">
+          <p className="text-xs font-medium text-muted-foreground">Menunggu Pembayaran</p>
+          <p className="mt-1 font-mono text-xl font-bold text-foreground">{waitingPaymentCount}</p>
+        </div>
+        <div className="px-5 py-3.5">
+          <p className="text-xs font-medium text-muted-foreground">Sedang Diproses</p>
+          <p className="mt-1 font-mono text-xl font-bold text-foreground">{processingCount}</p>
+        </div>
+        <div className="px-5 py-3.5">
+          <p className="text-xs font-medium text-muted-foreground">Siap Disajikan</p>
+          <p className="mt-1 font-mono text-xl font-bold text-[#0E2A2E]">{readyCount}</p>
+        </div>
+        <div className="px-5 py-3.5">
+          <p className="text-xs font-medium text-muted-foreground">Selesai Hari Ini</p>
+          <p className="mt-1 font-mono text-xl font-bold text-foreground">{completedTodayCount}</p>
+        </div>
+      </div>
+
+      {/* 3 & 4. Filter Status, Filter Sumber & Pencarian */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filterTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveFilter(tab.key)}
+              className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                activeFilter === tab.key
+                  ? "bg-[#0E2A2E] text-white"
+                  : "border border-border bg-white text-foreground hover:bg-[#F4F7F6]"
+              }`}
+            >
+              {tab.label} ({tab.count})
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border bg-white p-0.5">
+            {(
+              [
+                { id: "ALL", label: "Semua" },
+                { id: "WEB", label: "Web/QR" },
+                { id: "POS", label: "POS Kasir" },
+              ] as const
+            ).map((src) => (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => setSourceFilter(src.id)}
+                className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                  sourceFilter === src.id
+                    ? "bg-[#0E2A2E] text-white"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {src.label}
+              </button>
+            ))}
           </div>
 
-          {/* Filter Sumber & Tombol Simulasi Pesanan Web Masuk + Audio Alert */}
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start">
-            <div className="inline-flex rounded-xl border border-border bg-[#F4F7F6] p-1">
-              {(
-                [
-                  { id: "ALL", label: "Semua" },
-                  { id: "WEB", label: "Web / QR" },
-                  { id: "POS", label: "POS Kasir" },
-                ] as const
-              ).map((src) => (
-                <button
-                  key={src.id}
-                  type="button"
-                  onClick={() => setSourceFilter(src.id)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${sourceFilter === src.id
-                      ? "bg-white text-[#0E2A2E] shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                    }`}
-                >
-                  {src.label}
-                </button>
-              ))}
-            </div>
+          <div className="relative flex-1 sm:w-60">
+            <input
+              type="text"
+              placeholder="Cari no. order, nama, meja..."
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              className="h-9 w-full rounded-lg border border-border bg-white pr-3 pl-8 text-xs outline-none focus:border-[#0E2A2E]"
+            />
+            <Search className="absolute top-2.5 left-2.5 h-3.5 w-3.5 text-muted-foreground" />
           </div>
         </div>
       </div>
 
-      {/* Daftar Kartu Antrean Pesanan */}
+      {/* 5. Daftar Card Pesanan (Grid Responsif 1 / 2 / 3 kolom) */}
       {filteredOrders.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-white px-6 py-16 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F4F7F6] text-muted-foreground">
-            <Coffee className="h-7 w-7" />
-          </div>
-          <h3 className="mt-4 text-base font-extrabold text-foreground">
-            Tidak Ada Pesanan pada Filter Ini
-          </h3>
-          <p className="mt-1 max-w-md text-xs text-muted-foreground">
-            Belum ada pesanan untuk kategori{" "}
-            <strong>{filterTabs.find((t) => t.key === activeFilter)?.label}</strong> saat ini.
-          </p>
+        <div className="rounded-xl border border-border bg-white py-14 text-center text-sm text-muted-foreground">
+          Tidak ada pesanan yang sesuai filter.
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredOrders.map((order) => {
-            const statusMeta = ORDER_STATUS_META[order.status] ?? {
-              label: order.status,
-              badgeClass: "border-border bg-muted text-foreground",
-              dotClass: "bg-neutral-500",
-            };
             const isPaid = order.payment.status === "PAID";
             const isCash = order.payment.method === "CASH";
-            const isOrderBusy = isPending && pendingOrderNo === order.orderNumber;
             const isTerminal = order.status === "COMPLETED" || order.status === "CANCELLED";
+            const isBusy = isPending && pendingOrderNo === order.orderNumber;
+
+            const orderBadge = getOrderStatusDisplay(order.status);
+            const paymentBadge = getPaymentStatusDisplay(order.payment.status);
+
+            const isExpanded = expandedOrderIds.has(order.id);
+            const hasMoreItems = order.items.length > MAX_VISIBLE_ITEMS;
+            const visibleItems = isExpanded ? order.items : order.items.slice(0, MAX_VISIBLE_ITEMS);
+            const hiddenCount = order.items.length - MAX_VISIBLE_ITEMS;
 
             return (
-              <div
+              <article
                 key={order.id}
-                className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-xs transition-all hover:shadow-md sm:p-5 ${!isPaid && !isTerminal
-                    ? "border-amber-500/40 ring-1 ring-amber-500/15"
-                    : order.status === "READY"
-                      ? "border-emerald-500/40 ring-1 ring-emerald-500/15"
-                      : "border-border"
-                  }`}
+                className="flex flex-col justify-between rounded-xl border border-border bg-white p-4"
               >
-                <div>
-                  {/* Baris Atas: Nomor Struk, Sumber, Tipe Layanan & Status */}
-                  <div className="flex flex-col gap-2.5 border-b border-border/80 pb-3.5 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <span className="font-mono text-sm font-black text-[#0E2A2E] sm:text-base">
-                          {order.orderNumber}
+                <div className="space-y-3">
+                  {/* Bagian Atas: Nomor Pesanan + Status Pembayaran & Status Pesanan */}
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/70 pb-3">
+                    <div>
+                      <span className="font-mono text-sm font-bold text-[#0E2A2E]">
+                        {order.orderNumber}
+                      </span>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">{order.customerName}</span>
+                        <span>&bull;</span>
+                        <span>
+                          {order.serviceType === "DINE_IN"
+                            ? `Meja ${order.tableNumber || "-"}`
+                            : "Take Away"}
                         </span>
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${order.source === "WEB"
-                              ? "bg-indigo-500/10 text-indigo-700"
-                              : "bg-[#0E2A2E]/10 text-[#0E2A2E]"
-                            }`}
-                        >
-                          {order.source === "WEB" ? "WEB • QR" : "POS KASIR"}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold ${order.serviceType === "DINE_IN"
-                              ? "bg-primary/15 text-primary"
-                              : "bg-amber-500/15 text-amber-800"
-                            }`}
-                        >
-                          {order.serviceType === "DINE_IN" ? (
-                            <>
-                              <Utensils className="h-3 w-3" />
-                              <span>
-                                Dine In • Meja {order.tableNumber ? (String(order.tableNumber).replace(/^0+/, "") || String(order.tableNumber)) : "-"}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <ShoppingBag className="h-3 w-3" />
-                              <span>Takeaway / Bungkus</span>
-                            </>
-                          )}
-                        </span>
-                      </div>
-
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span className="inline-flex items-center gap-1 font-bold text-foreground">
-                          <User className="h-3.5 w-3.5 text-muted-foreground" />
-                          {order.customerName}
-                        </span>
-                        {order.customerPhone && order.customerPhone !== "-" && (
-                          <span className="inline-flex items-center gap-1">
-                            <Phone className="h-3 w-3" />
-                            {order.customerPhone}
-                          </span>
-                        )}
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {formatTimeAgo(order.createdAt)}
-                        </span>
+                        <span>&bull;</span>
+                        <span>{order.source === "POS" ? "POS" : "QR"}</span>
+                        <span>&bull;</span>
+                        <span className="font-mono">{formatOrderTime(order.createdAt)}</span>
                       </div>
                     </div>
 
-                    {/* Badge Status Pesanan & Pembayaran */}
-                    <div className="flex flex-row flex-wrap items-center gap-1.5 sm:shrink-0 sm:flex-col sm:items-end">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-extrabold ${statusMeta.badgeClass}`}
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${paymentBadge.className}`}
                       >
-                        {statusMeta.label}
+                        {paymentBadge.label}
                       </span>
-
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${isPaid
-                            ? "bg-emerald-500/15 text-emerald-800"
-                            : "bg-amber-500/20 text-amber-900"
-                          }`}
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${orderBadge.className}`}
                       >
-                        {order.payment.method} • {isPaid ? "LUNAS" : "BELUM BAYAR"}
+                        {orderBadge.label}
                       </span>
                     </div>
                   </div>
 
-                  {/* Daftar Item Pesanan */}
-                  <div className="my-3.5 space-y-2">
-                    {order.items.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex items-start justify-between gap-3 rounded-xl bg-[#F4F7F6] px-3.5 py-2.5 text-xs"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#0E2A2E] px-1.5 font-mono text-[11px] font-black text-white">
+                  {/* Detail Item Menu (maks 4 item awal, bisa diperluas) */}
+                  <div className="space-y-2">
+                    {visibleItems.map((item) => (
+                      <div key={item.id} className="text-xs">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-mono font-bold text-[#0E2A2E]">
                               {item.quantity}x
                             </span>
-                            <span className="font-extrabold text-foreground">{item.name}</span>
+                            <span className="font-medium text-foreground">{item.name}</span>
                           </div>
-                          {item.options.length > 0 && (
-                            <div className="flex flex-wrap gap-1 pl-7 pt-0.5">
-                              {item.options.map((opt, idx) => (
-                                <span
-                                  key={idx}
-                                  className="rounded-md border border-border bg-white px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
-                                >
-                                  {opt.groupName}: {opt.optionName}
-                                  {opt.priceAdjustment > 0
-                                    ? ` (+${formatRupiah(opt.priceAdjustment)})`
-                                    : ""}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {item.itemNotes && (
-                            <p className="pl-7 text-[11px] font-semibold italic text-amber-800">
-                              Catatan: &ldquo;{item.itemNotes}&rdquo;
-                            </p>
-                          )}
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                            {formatRupiah(item.subtotal)}
+                          </span>
                         </div>
-                        <span className="shrink-0 font-mono text-xs font-extrabold text-foreground">
-                          {formatRupiah(item.subtotal)}
-                        </span>
+                        {item.options.length > 0 && (
+                          <p className="pl-6 text-[11px] text-muted-foreground">
+                            {item.options
+                              .map((opt) => `${opt.groupName}: ${opt.optionName}`)
+                              .join(", ")}
+                          </p>
+                        )}
+                        {item.itemNotes && (
+                          <p className="pl-6 text-[11px] font-medium text-amber-800">
+                            Catatan: {item.itemNotes}
+                          </p>
+                        )}
                       </div>
                     ))}
 
+                    {hasMoreItems && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandItems(order.id)}
+                        className="inline-flex cursor-pointer items-center gap-1 pt-1 text-xs font-semibold text-[#0E2A2E] hover:underline"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp className="h-3.5 w-3.5" />
+                            <span>Tutup daftar item</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="h-3.5 w-3.5" />
+                            <span>Lihat semua item (+{hiddenCount})</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
                     {order.notes && (
-                      <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-900">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-amber-700" />
-                        <span>Catatan Pesanan: &ldquo;{order.notes}&rdquo;</span>
+                      <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs text-amber-900">
+                        <span className="font-semibold">Catatan:</span> {order.notes}
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* Footer Kartu: Ringkasan Total & Tombol Update Cepat 1-2 Klik */}
-                <div className="space-y-3 border-t border-border/80 pt-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs text-muted-foreground">
-                      <span>{order.items.reduce((s, i) => s + i.quantity, 0)} item</span>
-                      {isPaid && order.payment.changeAmount > 0 && (
-                        <>
-                          <span className="mx-1.5">•</span>
-                          <span className="font-bold text-emerald-700">
-                            Kembalian: {formatRupiah(order.payment.changeAmount)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[11px] font-bold uppercase text-muted-foreground">
-                        Total:
-                      </span>
-                      <span className="font-mono text-lg font-black text-[#0E2A2E]">
-                        {formatRupiah(order.totalAmount)}
-                      </span>
-                    </div>
+                {/* Bagian Bawah: Total, Metode Pembayaran & Tombol Aksi Kasir */}
+                <div className="mt-4 space-y-3 border-t border-border/70 pt-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">
+                      Metode:{" "}
+                      <strong className="text-foreground">
+                        {getMethodLabel(order.payment.method)}
+                      </strong>
+                    </span>
+                    <span className="font-mono text-sm font-bold text-[#0E2A2E]">
+                      {formatRupiah(order.totalAmount)}
+                    </span>
                   </div>
 
-                  {/* Baris Tombol Cepat 1-2 Klik */}
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
-                    <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-                      {/* 1. Tombol Pembayaran Tunai atau Webhook Digital */}
-                      {!isPaid && !isTerminal && isCash && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Belum dibayar tunai -> Terima Tunai */}
+                    {!isPaid && !isTerminal && isCash && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCashModal(order)}
+                        disabled={isBusy}
+                        className="flex-1 cursor-pointer rounded-lg bg-[#0E2A2E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#163d42] disabled:opacity-50"
+                      >
+                        Terima Tunai
+                      </button>
+                    )}
+
+                    {/* QRIS menunggu pembayaran -> Pantau Pembayaran */}
+                    {!isPaid && !isTerminal && !isCash && (
+                      <button
+                        type="button"
+                        onClick={() => handleCheckMidtransStatus(order.orderNumber)}
+                        disabled={isBusy}
+                        className="flex-1 cursor-pointer rounded-lg border border-[#0E2A2E] bg-white px-3 py-2 text-xs font-semibold text-[#0E2A2E] hover:bg-[#F4F7F6] disabled:opacity-50"
+                      >
+                        {isBusy ? "Memeriksa..." : "Pantau Pembayaran"}
+                      </button>
+                    )}
+
+                    {/* Sedang diproses Chef -> Hanya pantau */}
+                    {isPaid && (order.status === "CONFIRMED" || order.status === "PREPARING") && (
+                      <div className="flex-1 rounded-lg bg-[#F4F7F6] px-3 py-2 text-center text-xs font-medium text-muted-foreground">
+                        Diproses oleh Chef
+                      </div>
+                    )}
+
+                    {/* Siap disajikan -> Selesaikan Pesanan */}
+                    {order.status === "READY" && (
+                      <button
+                        type="button"
+                        onClick={() => handleCompleteOrder(order)}
+                        disabled={isBusy}
+                        className="flex-1 cursor-pointer rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        {isBusy ? "Memproses..." : "Selesaikan Pesanan"}
+                      </button>
+                    )}
+
+                    {/* Selesai / Batal -> Lihat Detail & Cetak Struk */}
+                    {isTerminal && (
+                      <>
                         <button
                           type="button"
-                          onClick={() => onOpenCashModal(order)}
-                          disabled={isOrderBusy}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50 sm:w-auto sm:py-2"
+                          onClick={() => setDetailOrder(order)}
+                          className="flex-1 cursor-pointer rounded-lg border border-border bg-white px-3 py-2 text-xs font-semibold text-foreground hover:bg-[#F4F7F6]"
                         >
-                          <Banknote className="h-4 w-4 shrink-0" />
-                          <span>Terima Tunai &amp; Kembalian</span>
+                          Lihat Detail
                         </button>
-                      )}
+                        {isPaid && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReceiptModal(order)}
+                            className="cursor-pointer rounded-lg border border-border bg-white px-3 py-2 text-xs font-semibold text-[#0E2A2E] hover:bg-[#F4F7F6]"
+                          >
+                            Cetak Struk
+                          </button>
+                        )}
+                      </>
+                    )}
 
-                      {!isPaid && !isTerminal && !isCash && (
-                        <button
-                          type="button"
-                          onClick={() => handleCheckMidtransStatus(order.orderNumber)}
-                          disabled={isOrderBusy}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2 text-xs font-extrabold text-primary transition hover:bg-primary/20 disabled:opacity-50 sm:w-auto cursor-pointer"
-                          title="Periksa konfirmasi pembayaran Midtrans secara realtime"
-                        >
-                          <RefreshCw className={`h-3.5 w-3.5 ${isOrderBusy ? "animate-spin" : ""}`} />
-                          <span>Cek Status Midtrans</span>
-                        </button>
-                      )}
+                    {/* Cetak Struk untuk pesanan aktif yang sudah lunas */}
+                    {!isTerminal && isPaid && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenReceiptModal(order)}
+                        className="cursor-pointer rounded-lg border border-border bg-white px-3 py-2 text-xs font-semibold text-foreground hover:bg-[#F4F7F6]"
+                      >
+                        Struk
+                      </button>
+                    )}
 
-                      {/* 2. Pemantauan Status Dapur (Kasir hanya memantau, Chef yang memproses) */}
-                      {(order.status === "CONFIRMED" || order.status === "PREPARING") && isPaid && (
-                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-800">
-                          <ChefHat className="h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            {order.status === "CONFIRMED"
-                              ? "Menunggu Chef di Antrean Dapur"
-                              : "Sedang Disiapkan oleh Chef"}
-                          </span>
-                        </span>
-                      )}
-
-                      {order.status === "READY" && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleQuickStatusUpdate(order.orderNumber, "COMPLETED", true)
-                          }
-                          disabled={isOrderBusy}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0E2A2E] px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#163d42] disabled:opacity-50 sm:w-auto sm:py-2"
-                        >
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                          <span>
-                            Selesaikan Pesanan
-                            {order.serviceType === "DINE_IN" ? " & Kosongkan Meja" : ""}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* 3. Tombol Cetak Struk & Batalkan */}
-                    <div className="flex items-center justify-end gap-2 sm:gap-1.5">
-                      {order.payment.status === "PAID" && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenReceiptModal(order)}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-border bg-white px-3 py-2 text-xs font-bold text-foreground transition hover:border-primary/40 hover:bg-muted sm:flex-initial"
-                          title="Cetak Struk Termal 58mm / 80mm"
-                        >
-                          <Printer className="h-3.5 w-3.5 text-primary" />
-                          <span>Cetak Struk</span>
-                        </button>
-                      )}
-
-                      {!isTerminal && (
-                        <>
-                          {confirmCancelOrderNo === order.orderNumber ? (
-                            <div className="inline-flex items-center gap-1 rounded-xl border border-red-500/40 bg-red-500/10 px-2 py-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleQuickStatusUpdate(order.orderNumber, "CANCELLED", true)
-                                }
-                                disabled={isOrderBusy}
-                                className="rounded-lg bg-red-600 px-2 py-1 text-[11px] font-extrabold text-white hover:bg-red-700"
-                              >
-                                Ya, Batalkan
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmCancelOrderNo(null)}
-                                className="rounded-lg px-1.5 py-1 text-[11px] font-bold text-muted-foreground hover:text-foreground"
-                              >
-                                Tidak
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmCancelOrderNo(order.orderNumber)}
-                              disabled={isOrderBusy}
-                              className="inline-flex items-center justify-center gap-1 rounded-xl border border-border bg-white px-3 py-2 text-xs font-bold text-red-600 transition hover:border-red-500/30 hover:bg-red-50 sm:px-2.5"
-                              title="Batalkan pesanan & kembalikan reservasi stok"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>Batal</span>
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
+                    {/* Batalkan dengan alasan */}
+                    {!isTerminal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelTargetOrder(order);
+                          setCancelReason("");
+                        }}
+                        disabled={isBusy}
+                        className="cursor-pointer rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        Batalkan
+                      </button>
+                    )}
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal Batalkan Pesanan dengan Alasan */}
+      {cancelTargetOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div className="w-full max-w-md rounded-xl border border-border bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-bold text-foreground">
+                  Batalkan Pesanan {cancelTargetOrder.orderNumber}
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Masukkan alasan pembatalan untuk dicatat di log transaksi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelTargetOrder(null)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-[#F4F7F6]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCancelSubmit} className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                  Alasan Pembatalan
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={3}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Contoh: Pelanggan membatalkan pesanan / stok menu habis"
+                  className="w-full rounded-lg border border-border px-3 py-2 text-xs outline-none focus:border-[#0E2A2E]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCancelTargetOrder(null)}
+                  className="cursor-pointer rounded-lg border border-border px-4 py-2 text-xs font-semibold text-muted-foreground hover:bg-[#F4F7F6]"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {isPending ? "Membatalkan..." : "Konfirmasi Batalkan"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Detail Pesanan Selesai */}
+      {detailOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div className="w-full max-w-lg rounded-xl border border-border bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h3 className="font-mono text-base font-bold text-[#0E2A2E]">
+                  Detail {detailOrder.orderNumber}
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {detailOrder.customerName} &bull;{" "}
+                  {detailOrder.serviceType === "DINE_IN"
+                    ? `Meja ${detailOrder.tableNumber || "-"}`
+                    : "Take Away"}{" "}
+                  &bull; {getMethodLabel(detailOrder.payment.method)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailOrder(null)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-[#F4F7F6]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 max-h-72 space-y-2.5 overflow-y-auto pr-1">
+              {detailOrder.items.map((item) => (
+                <div key={item.id} className="flex items-start justify-between gap-2 text-xs">
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      {item.quantity}x {item.name}
+                    </p>
+                    {item.options.length > 0 && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {item.options.map((o) => `${o.groupName}: ${o.optionName}`).join(", ")}
+                      </p>
+                    )}
+                    {item.itemNotes && (
+                      <p className="text-[11px] text-amber-800">Catatan: {item.itemNotes}</p>
+                    )}
+                  </div>
+                  <span className="font-mono font-semibold text-foreground">
+                    {formatRupiah(item.subtotal)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-sm font-bold text-[#0E2A2E]">
+              <span>Total</span>
+              <span className="font-mono">{formatRupiah(detailOrder.totalAmount)}</span>
+            </div>
+          </div>
         </div>
       )}
     </div>
