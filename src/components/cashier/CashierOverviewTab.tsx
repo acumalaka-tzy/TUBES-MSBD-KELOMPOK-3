@@ -38,21 +38,34 @@ export function CashierOverviewTab({
 }: CashierOverviewTabProps) {
   const { orders, tables, products, categories } = data;
 
-  // Kalkulasi Metrik Shift Kasir
+  // Kalkulasi Metrik Shift Kasir dari Database
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
   const paidOrders = orders.filter((o) => o.payment.status === "PAID");
+  const todayPaidOrders = paidOrders.filter(
+    (o) => new Date(o.payment.paidAt || o.createdAt) >= startOfToday,
+  );
   const pendingOrders = orders.filter(
     (o) =>
       o.status !== "CANCELLED" &&
       o.status !== "COMPLETED" &&
       (o.payment.status === "UNPAID" || o.payment.status === "PENDING"),
   );
-  const preparingOrders = orders.filter((o) => o.status === "PREPARING");
+  const kitchenOrders = orders.filter(
+    (o) => (o.status === "CONFIRMED" || o.status === "PREPARING") && o.payment.status === "PAID",
+  );
+  const readyOrders = orders.filter((o) => o.status === "READY");
+  const completedOrders = orders.filter((o) => o.status === "COMPLETED");
 
-  const totalRevenue = paidOrders.reduce((sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0), 0);
-  const cashRevenue = paidOrders
+  const todayRevenue = todayPaidOrders.reduce(
+    (sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0),
+    0,
+  );
+  const cashRevenue = todayPaidOrders
     .filter((o) => o.payment.method === "CASH")
     .reduce((sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0), 0);
-  const nonCashRevenue = paidOrders
+  const nonCashRevenue = todayPaidOrders
     .filter((o) => o.payment.method !== "CASH")
     .reduce((sum, o) => sum + (Number(o.totalAmount || o.payment?.amountPaid) || 0), 0);
 
@@ -97,68 +110,85 @@ export function CashierOverviewTab({
         </div>
       </div>
 
-      {/* 2. Grid 4 Kartu Metrik Kasir */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Total Transaksi Lunas */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
+      {/* 2. Grid 5 Kartu Ringkasan Operasional Kasir */}
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+        {/* 1. Pesanan Menunggu Pembayaran */}
+        <button
+          type="button"
+          onClick={() => onNavigateTab("queue")}
+          className="rounded-2xl border border-amber-200 bg-white p-4 text-left shadow-xs transition hover:border-amber-400 cursor-pointer"
+        >
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Total Transaksi Selesai</span>
-            <div className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Receipt className="size-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-black text-foreground">{paidOrders.length}</p>
-          <span className="font-mono text-xs font-bold text-emerald-600">
-            {formatRupiah(totalRevenue)} omzet shift
-          </span>
-        </div>
-
-        {/* Uang Tunai di Laci Kasir */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Uang Fisik Kas (Tunai)</span>
+            <span className="text-xs font-bold">Menunggu Pembayaran</span>
             <div className="flex size-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-700">
-              <Banknote className="size-4" />
+              <Clock className="size-4" />
             </div>
           </div>
-          <p className="mt-2 font-mono text-xl sm:text-2xl font-black text-amber-900">
-            {formatRupiah(cashRevenue)}
-          </p>
-          <span className="text-[11px] text-muted-foreground">
-            Wajib ada di laci kasir saat setoran
-          </span>
-        </div>
+          <p className="mt-2 font-mono text-2xl font-black text-foreground">{pendingOrders.length}</p>
+          <span className="text-[11px] font-semibold text-amber-700">Perlu konfirmasi bayar</span>
+        </button>
 
-        {/* Penerimaan Non-Tunai / Midtrans */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
+        {/* 2. Pesanan Sedang Diproses Chef */}
+        <button
+          type="button"
+          onClick={() => onNavigateTab("queue")}
+          className="rounded-2xl border border-purple-200 bg-white p-4 text-left shadow-xs transition hover:border-purple-400 cursor-pointer"
+        >
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Non-Tunai (Midtrans)</span>
-            <div className="flex size-8 items-center justify-center rounded-xl bg-sky-500/10 text-sky-700">
-              <span className="font-mono text-[10px] font-black">PAY</span>
-            </div>
-          </div>
-          <p className="mt-2 font-mono text-xl sm:text-2xl font-black text-sky-800">
-            {formatRupiah(nonCashRevenue)}
-          </p>
-          <span className="text-[11px] text-muted-foreground">Settlement gateway Midtrans</span>
-        </div>
-
-        {/* Okupansi Meja Dine-In */}
-        <div className="rounded-2xl border border-border bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-bold">Okupansi Meja</span>
+            <span className="text-xs font-bold">Diproses Chef</span>
             <div className="flex size-8 items-center justify-center rounded-xl bg-purple-500/10 text-purple-700">
+              <Flame className="size-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono text-2xl font-black text-foreground">{kitchenOrders.length}</p>
+          <span className="text-[11px] font-semibold text-purple-700">Antrean &amp; masak dapur</span>
+        </button>
+
+        {/* 3. Pesanan Siap Disajikan */}
+        <button
+          type="button"
+          onClick={() => onNavigateTab("queue")}
+          className="rounded-2xl border border-emerald-200 bg-white p-4 text-left shadow-xs transition hover:border-emerald-400 cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-bold">Siap Disajikan</span>
+            <div className="flex size-8 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700">
               <Utensils className="size-4" />
             </div>
           </div>
-          <p className="mt-2 font-mono text-2xl font-black text-foreground">
-            {occupiedTables.length}{" "}
-            <span className="text-xs text-muted-foreground font-normal">
-              / {activeTables.length} Meja
-            </span>
+          <p className="mt-2 font-mono text-2xl font-black text-foreground">{readyOrders.length}</p>
+          <span className="text-[11px] font-semibold text-emerald-700">Siap diserahkan kasir</span>
+        </button>
+
+        {/* 4. Pesanan Selesai */}
+        <button
+          type="button"
+          onClick={() => onNavigateTab("history")}
+          className="rounded-2xl border border-border bg-white p-4 text-left shadow-xs transition hover:border-primary/40 cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-bold">Pesanan Selesai</span>
+            <div className="flex size-8 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+              <CheckCircle2 className="size-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono text-2xl font-black text-foreground">{completedOrders.length}</p>
+          <span className="text-[11px] text-muted-foreground">Transaksi tuntas</span>
+        </button>
+
+        {/* 5. Total Penerimaan Kasir Hari Ini */}
+        <div className="col-span-2 sm:col-span-1 rounded-2xl border border-primary/20 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-bold">Penerimaan Hari Ini</span>
+            <div className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Banknote className="size-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono text-xl font-black text-[#0E2A2E]">
+            {formatRupiah(todayRevenue)}
           </p>
-          <span className="text-[11px] text-muted-foreground">
-            {activeTables.length - occupiedTables.length} meja kosong siap pakai
+          <span className="text-[10px] text-muted-foreground">
+            Tunai {formatRupiah(cashRevenue)} • Non-Tunai {formatRupiah(nonCashRevenue)}
           </span>
         </div>
       </div>

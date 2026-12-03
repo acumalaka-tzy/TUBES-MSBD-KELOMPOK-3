@@ -7,18 +7,14 @@ import {
   Boxes,
   Calculator,
   CheckCircle2,
-  ChefHat,
-  Database,
   History,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
-  RefreshCw,
   Search,
   Volume2,
   VolumeX,
-  Wallet,
   X,
   XCircle,
   Utensils,
@@ -38,7 +34,6 @@ import { CashierTablesTab } from "./CashierTablesTab";
 import { CashierHistoryTab, CashierStockTab } from "./CashierHistoryStockTabs";
 import { CashierPaymentModal } from "./CashierPaymentModal";
 import { CashierReceiptModal } from "./CashierReceiptModal";
-import { DistributedDatabaseModal } from "@/components/db/DistributedDatabaseModal";
 
 interface CashierDashboardShellProps {
   cashierUser: {
@@ -87,7 +82,6 @@ export function CashierDashboardShell({
 
   // Preselected table saat kasir klik "Input POS" dari tab Status Meja
   const [preselectedPosTable, setPreselectedPosTable] = useState<string | null>(null);
-  const [dbModalOpen, setDbModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -303,6 +297,25 @@ export function CashierDashboardShell({
                 </button>
               );
             })}
+
+            <div className="mt-2 space-y-1 border-t border-white/10 pt-2">
+              <Link
+                href="/account"
+                className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white/75 transition-all hover:bg-white/10 hover:text-white"
+              >
+                <KeyRound className="h-4 w-4 text-white/70" />
+                <span>Pengaturan Akun</span>
+              </Link>
+              <form action={logoutAction}>
+                <button
+                  type="submit"
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-bold text-red-300 transition-all hover:bg-red-500/20 hover:text-red-200"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Keluar</span>
+                </button>
+              </form>
+            </div>
           </nav>
         </div>
 
@@ -431,30 +444,6 @@ export function CashierDashboardShell({
                 <VolumeX className="h-3.5 w-3.5 text-neutral-500" />
               )}
               <span>Suara: {audioEnabled ? "ON" : "OFF"}</span>
-            </button>
-
-            {/* Tombol Sinkronisasi Real-Time */}
-            <button
-              type="button"
-              onClick={() => void refreshDashboardData()}
-              disabled={isSyncing}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-white px-2.5 py-1.5 text-[11px] font-bold text-foreground shadow-2xs transition hover:bg-secondary-bg disabled:opacity-60 sm:px-3 sm:text-xs"
-              title="Segarkan antrean sekarang (Auto-sync tiap 5 detik)"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-primary ${isSyncing ? "animate-spin" : ""}`} />
-              <span>Sync</span>
-            </button>
-
-            {/* Tombol Status Distributed Database */}
-            <button
-              type="button"
-              onClick={() => setDbModalOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 shadow-2xs transition hover:bg-emerald-100 sm:px-3 sm:text-xs"
-              title="Periksa Topologi & Status Distributed Database Cluster"
-            >
-              <Database className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Cluster DB</span>
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
             </button>
 
             {/* Tombol Logout */}
@@ -747,13 +736,6 @@ export function CashierDashboardShell({
           onClose={() => setReceiptModalOrder(null)}
         />
       )}
-      {/* =====================================================================
-       * MODAL STATUS DISTRIBUTED DATABASE CLUSTER
-       * =================================================================== */}
-      <DistributedDatabaseModal
-        isOpen={dbModalOpen}
-        onClose={() => setDbModalOpen(false)}
-      />
     </div>
   );
 }

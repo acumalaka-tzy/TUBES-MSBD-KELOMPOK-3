@@ -112,15 +112,19 @@ export function CashierQueueTab({
   const [pendingOrderNo, setPendingOrderNo] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  // Hitung jumlah tiap tab filter
+  // Hitung jumlah tiap kelompok antrean Kasir (4 kelompok utama + semua)
   const counts = {
     action: orders.filter(
       (o) =>
-        o.status === "PENDING" ||
-        o.status === "CONFIRMED" ||
-        (o.status !== "COMPLETED" && o.status !== "CANCELLED" && o.payment.status === "UNPAID"),
+        o.status !== "COMPLETED" &&
+        o.status !== "CANCELLED" &&
+        (o.status === "PENDING" || o.payment.status === "UNPAID"),
     ).length,
-    preparing: orders.filter((o) => o.status === "PREPARING").length,
+    preparing: orders.filter(
+      (o) =>
+        (o.status === "CONFIRMED" || o.status === "PREPARING") &&
+        o.payment.status === "PAID",
+    ).length,
     ready: orders.filter((o) => o.status === "READY").length,
     done: orders.filter((o) => o.status === "COMPLETED" || o.status === "CANCELLED").length,
     all: orders.length,
@@ -142,13 +146,16 @@ export function CashierQueueTab({
 
     if (activeFilter === "action") {
       return (
-        o.status === "PENDING" ||
-        o.status === "CONFIRMED" ||
-        (o.status !== "COMPLETED" && o.status !== "CANCELLED" && o.payment.status === "UNPAID")
+        o.status !== "COMPLETED" &&
+        o.status !== "CANCELLED" &&
+        (o.status === "PENDING" || o.payment.status === "UNPAID")
       );
     }
     if (activeFilter === "preparing") {
-      return o.status === "PREPARING";
+      return (
+        (o.status === "CONFIRMED" || o.status === "PREPARING") &&
+        o.payment.status === "PAID"
+      );
     }
     if (activeFilter === "ready") {
       return o.status === "READY";
@@ -232,19 +239,19 @@ export function CashierQueueTab({
   }[] = [
       {
         key: "action",
-        label: "Perlu Tindakan",
+        label: "Menunggu Pembayaran",
         count: counts.action,
         badgeTone: "bg-amber-500 text-white",
       },
       {
         key: "preparing",
-        label: "Sedang Disiapkan",
+        label: "Diproses Dapur",
         count: counts.preparing,
         badgeTone: "bg-purple-600 text-white",
       },
       {
         key: "ready",
-        label: "Siap Saji",
+        label: "Siap Disajikan",
         count: counts.ready,
         badgeTone: "bg-emerald-600 text-white",
       },
@@ -536,54 +543,16 @@ export function CashierQueueTab({
                         </button>
                       )}
 
-                      {/* 2. Tombol Progres Status 1-2 Klik */}
-                      {order.status === "PENDING" && (
-                        <div className="grid grid-cols-2 gap-2 sm:contents">
-                          <button
-                            type="button"
-                            onClick={() => handleQuickStatusUpdate(order.orderNumber, "CONFIRMED")}
-                            disabled={isOrderBusy}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 sm:px-3.5 sm:py-2"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>Konfirmasi</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickStatusUpdate(order.orderNumber, "PREPARING")}
-                            disabled={isOrderBusy}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-purple-600/40 bg-purple-600/10 px-3 py-2.5 text-xs font-extrabold text-purple-800 transition hover:bg-purple-600/20 disabled:opacity-50 sm:py-2"
-                          >
-                            <ChefHat className="h-3.5 w-3.5 shrink-0" />
-                            <span>Langsung Masak</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {order.status === "CONFIRMED" && (
-                        <button
-                          type="button"
-                          onClick={() => handleQuickStatusUpdate(order.orderNumber, "PREPARING")}
-                          disabled={isOrderBusy}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-purple-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-purple-700 disabled:opacity-50 sm:w-auto sm:py-2"
-                        >
-                          <ChefHat className="h-4 w-4 shrink-0" />
-                          <span>Mulai Siapkan (Preparing)</span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                        </button>
-                      )}
-
-                      {order.status === "PREPARING" && (
-                        <button
-                          type="button"
-                          onClick={() => handleQuickStatusUpdate(order.orderNumber, "READY")}
-                          disabled={isOrderBusy}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-primary-hover disabled:opacity-50 sm:w-auto sm:py-2"
-                        >
-                          <Sparkles className="h-4 w-4 shrink-0" />
-                          <span>Tandai Siap Saji (Ready)</span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                        </button>
+                      {/* 2. Pemantauan Status Dapur (Kasir hanya memantau, Chef yang memproses) */}
+                      {(order.status === "CONFIRMED" || order.status === "PREPARING") && isPaid && (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-800">
+                          <ChefHat className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {order.status === "CONFIRMED"
+                              ? "Menunggu Chef di Antrean Dapur"
+                              : "Sedang Disiapkan oleh Chef"}
+                          </span>
+                        </span>
                       )}
 
                       {order.status === "READY" && (

@@ -38,7 +38,7 @@ import type {
 const ACTION_TIMEOUT_MS = 15000;
 
 function safeRevalidateAll() {
-  for (const p of ["/cashier", "/admin", "/menu", "/checkout", "/"]) {
+  for (const p of ["/cashier", "/chef", "/admin", "/menu", "/checkout", "/"]) {
     try {
       revalidatePath(p);
     } catch {
@@ -587,6 +587,13 @@ export async function updateOrderStatusCashierAction(input: {
 
     if (!VALID_ORDER_STATUSES.has(nextStatus)) {
       return { success: false, error: "Status pesanan tidak valid." };
+    }
+
+    if (nextStatus === "PREPARING" || nextStatus === "READY") {
+      return {
+        success: false,
+        error: "Kasir tidak diizinkan mengubah status menjadi PREPARING atau READY. Proses produksi dikelola oleh Chef/Dapur.",
+      };
     }
 
     if (await isDatabaseReady()) {
