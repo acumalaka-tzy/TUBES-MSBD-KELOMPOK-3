@@ -19,6 +19,11 @@ import type {
   PeriodKey,
 } from "@/lib/admin/types";
 import { formatDateTimeId, ModalFrame } from "./admin-ui";
+import {
+  CompositionDonutChart,
+  RevenueTrendChart,
+  TopMenuRevenueChart,
+} from "./AdminFinanceCharts";
 
 interface AdminReportsTabProps {
   report: DetailedSalesReport;
@@ -389,71 +394,47 @@ export function AdminReportsTab({
           style={{ animationDelay: "40ms" }}
           className="animate-fade-slide-up space-y-6"
         >
-          {/* Distribusi Metode Pembayaran & Layanan */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {/* Pembayaran */}
-            <div className="rounded-xl border border-[#E7E5E3] bg-white p-5 shadow-sm">
-              <h4 className="text-sm font-bold text-[#272727] flex items-center gap-2">
-                <Receipt className="h-4 w-4 text-[#F16F62]" />
-                Distribusi Metode Pembayaran
-              </h4>
-              <div className="mt-4 space-y-3">
-                {report.paymentBreakdown.length === 0 ? (
-                  <p className="text-xs text-stone-500 py-3 text-center">Belum ada data pembayaran.</p>
-                ) : (
-                  report.paymentBreakdown.map((item) => (
-                    <div key={item.method} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#272727]">
-                          {getPaymentMethodLabel(item.method)}
-                        </span>
-                        <span className="font-semibold text-[#272727]">
-                          {formatRupiah(item.amount)} ({item.count} order • {item.percentage.toFixed(1)}%)
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
-                        <div
-                          className="h-full bg-[#F16F62]"
-                          style={{ width: `${Math.min(100, item.percentage)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+          {/* Grafik Utama Pergerakan Keuangan */}
+          <RevenueTrendChart
+            data={report.chartSeries}
+            rangeLabel={report.rangeLabel}
+            title="Grafik Keuangan & Pergerakan Omzet"
+          />
 
-            {/* Layanan */}
-            <div className="rounded-xl border border-[#E7E5E3] bg-white p-5 shadow-sm">
-              <h4 className="text-sm font-bold text-[#272727] flex items-center gap-2">
-                <ShoppingBag className="h-4 w-4 text-sky-600" />
-                Distribusi Tipe Layanan (Dine In vs Takeaway)
-              </h4>
-              <div className="mt-4 space-y-3">
-                {report.serviceBreakdown.length === 0 ? (
-                  <p className="text-xs text-stone-500 py-3 text-center">Belum ada data layanan.</p>
-                ) : (
-                  report.serviceBreakdown.map((item) => (
-                    <div key={item.serviceType} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#272727]">
-                          {getServiceTypeLabel(item.serviceType)}
-                        </span>
-                        <span className="font-semibold text-[#272727]">
-                          {formatRupiah(item.amount)} ({item.count} order • {item.percentage.toFixed(1)}%)
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
-                        <div
-                          className={`h-full ${item.serviceType === "DINE_IN" ? "bg-amber-500" : "bg-sky-500"}`}
-                          style={{ width: `${Math.min(100, item.percentage)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+          {/* Distribusi Metode Pembayaran & Layanan (Ring Chart + Rincian) */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <CompositionDonutChart
+              title="Distribusi Metode Pembayaran"
+              icon={<Receipt className="h-4 w-4 text-[#F16F62]" />}
+              emptyMessage="Belum ada data pembayaran."
+              slices={report.paymentBreakdown.map((item) => ({
+                id: item.method,
+                label: getPaymentMethodLabel(item.method),
+                value: item.amount,
+                count: item.count,
+                percentage: item.percentage,
+                color:
+                  item.method.toUpperCase() === "CASH"
+                    ? "#F59E0B"
+                    : item.method.toUpperCase() === "QRIS"
+                    ? "#F16F62"
+                    : "#0EA5E9",
+              }))}
+            />
+
+            <CompositionDonutChart
+              title="Distribusi Tipe Layanan (Dine In vs Takeaway)"
+              icon={<ShoppingBag className="h-4 w-4 text-sky-600" />}
+              emptyMessage="Belum ada data layanan."
+              slices={report.serviceBreakdown.map((item) => ({
+                id: item.serviceType,
+                label: getServiceTypeLabel(item.serviceType),
+                value: item.amount,
+                count: item.count,
+                percentage: item.percentage,
+                color: item.serviceType.toUpperCase() === "DINE_IN" ? "#F16F62" : "#0EA5E9",
+              }))}
+            />
           </div>
 
           {/* Tabel Rincian Harian */}
@@ -516,8 +497,11 @@ export function AdminReportsTab({
         <div
           key="subtab-menu-perf"
           style={{ animationDelay: "40ms" }}
-          className="animate-fade-slide-up overflow-hidden rounded-xl border border-[#E7E5E3] bg-white shadow-sm"
+          className="animate-fade-slide-up space-y-4"
         >
+          <TopMenuRevenueChart items={report.productPerformance} />
+
+          <div className="overflow-hidden rounded-xl border border-[#E7E5E3] bg-white shadow-sm">
           <div className="border-b border-[#E7E5E3] bg-[#F6F4F2] px-5 py-3.5 flex items-center justify-between">
             <h4 className="text-xs font-bold uppercase tracking-wider text-[#78716c]">
               Peringkat Penjualan Menu & Kontribusi Omzet
@@ -593,6 +577,7 @@ export function AdminReportsTab({
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

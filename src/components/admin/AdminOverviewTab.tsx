@@ -32,6 +32,7 @@ import type {
   ReportTransactionItem,
 } from "@/lib/admin/types";
 import type { AdminTabKey } from "./admin-ui";
+import { RevenueTrendChart } from "./AdminFinanceCharts";
 
 export interface AdminOverviewTabProps {
   summary: DashboardSummary;
@@ -65,11 +66,8 @@ export function AdminOverviewTab({
 }: AdminOverviewTabProps) {
   const [customFrom, setCustomFrom] = useState(fromParam || summary.from.slice(0, 10));
   const [customTo, setCustomTo] = useState(toParam || summary.to.slice(0, 10));
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [catalogSearch, setCatalogSearch] = useState<string>("");
-
-  const maxChartSales = Math.max(1, ...summary.chart.map((c) => c.netSales));
 
   // Filter produk untuk grid preview katalog
   const filteredProducts = products.filter((p) => {
@@ -209,49 +207,13 @@ export function AdminOverviewTab({
         <div className="lg:col-span-7 space-y-6">
 
           {/* 1. GRAFIK TREN PENJUALAN HARIAN */}
-          <div
-            style={{ animationDelay: "85ms" }}
-            className="animate-fade-slide-up rounded-2xl border border-border bg-white p-5 shadow-2xs"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <BarChart3 className="h-4 w-4 text-primary" />
-                <h3 className="text-sm font-bold text-foreground">Tren Penjualan Harian</h3>
-              </div>
-              <span className="text-xs font-mono font-bold text-primary">
-                {formatRupiah(summary.netSales)} Net
-              </span>
-            </div>
-
-            <div className="mt-4 flex h-48 items-end gap-1.5 pt-4">
-              {summary.chart.map((point, idx) => {
-                const heightPct = Math.max(6, Math.round((point.netSales / maxChartSales) * 100));
-                const isHovered = hoveredIdx === idx;
-                return (
-                  <div
-                    key={`${point.label}-${idx}`}
-                    className="relative flex flex-1 flex-col items-center h-full justify-end group cursor-pointer"
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                  >
-                    {isHovered && (
-                      <div className="absolute -top-12 z-20 whitespace-nowrap rounded-lg bg-foreground px-2 py-1 text-[10px] font-bold text-background shadow-lg">
-                        <p>{point.label}</p>
-                        <p className="font-mono text-primary">{formatRupiah(point.netSales)}</p>
-                      </div>
-                    )}
-                    <div
-                      style={{ height: `${heightPct}%` }}
-                      className={`w-full rounded-t-md transition-all duration-300 ${isHovered ? "bg-primary" : "bg-primary/25 hover:bg-primary/50"
-                        }`}
-                    />
-                    <span className="mt-1.5 truncate text-[9px] font-mono text-muted-foreground w-full text-center">
-                      {point.label.slice(0, 3)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+          <div style={{ animationDelay: "85ms" }} className="animate-fade-slide-up">
+            <RevenueTrendChart
+              data={detailedReport.chartSeries}
+              rangeLabel={summary.rangeLabel}
+              title="Tren Penjualan & Omzet"
+              compact
+            />
           </div>
 
           {/* 2. KATALOG MENU PREVIEW DENGAN FILTER KATEGORI (Seperti sisi kanan di gambar) */}
