@@ -1,8 +1,6 @@
 export type ChefTabKey =
   | "dashboard"
   | "queue"
-  | "preparing"
-  | "ready"
   | "stock"
   | "stock-history"
   | "production-history";
@@ -88,4 +86,12 @@ export interface ChefDashboardPayload {
   stockMovements: ChefStockMovementItem[];
   metrics: ChefMetrics;
   dataSource: "mysql" | "memory";
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }

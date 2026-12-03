@@ -67,7 +67,8 @@ function NavbarContent() {
     pathname !== "/checkout" &&
     !pathname.startsWith("/orders/") &&
     !pathname.startsWith("/admin") &&
-    !pathname.startsWith("/cashier");
+    !pathname.startsWith("/cashier") &&
+    !pathname.startsWith("/chef");
 
   function handleNavLinkClick(e: React.MouseEvent<HTMLAnchorElement>, href: string) {
     const wasMobileOpen = mobileMenuOpen;
@@ -87,8 +88,8 @@ function NavbarContent() {
     }
   }
 
-  // Di rute Dashboard Admin & POS Kasir, sembunyikan Navbar publik untuk tampilan dashboard dedicated
-  if (pathname.startsWith("/admin") || pathname.startsWith("/cashier")) {
+  // Di rute Dashboard Admin, POS Kasir, & Dapur Chef, sembunyikan Navbar publik untuk tampilan dashboard dedicated
+  if (pathname.startsWith("/admin") || pathname.startsWith("/cashier") || pathname.startsWith("/chef")) {
     return null;
   }
 

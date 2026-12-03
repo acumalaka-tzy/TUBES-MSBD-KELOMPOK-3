@@ -15,6 +15,7 @@ import type {
   ChefDashboardPayload,
   ChefOrder,
   ChefStockMovementItem,
+  PaginatedResult,
 } from "@/lib/chef/types";
 
 const ACTION_TIMEOUT_MS = 15000;
@@ -569,4 +570,265 @@ export async function adjustMenuStockChefAction(input: {
       error: errorMessage(err, "Akses ditolak atau gagal mengubah stok."),
     };
   }
+}
+
+export async function getChefStockHistoryPageAction(input: {
+  page?: number;
+  pageSize?: number;
+  movementType?: string;
+  search?: string;
+}): Promise<PaginatedResult<ChefStockMovementItem>> {
+  await requireChef();
+  const pageSize = [10, 20, 50].includes(Number(input.pageSize)) ? Number(input.pageSize) : 10;
+  const requestedPage = Math.max(1, Math.floor(Number(input.page) || 1));
+  const movementType = input.movementType?.trim() || "ALL";
+  const search = input.search?.trim() || "";
+
+  if (await isDatabaseReady()) {
+    try {
+      const where: Record<string, unknown> = {};
+      if (movementType !== "ALL") {
+        where.movement_type = movementType;
+      }
+      if (search) {
+        where.OR = [
+          { product: { name: { contains: search } } },
+          { actor: { name: { contains: search } } },
+          { reason: { contains: search } },
+          { order: { order_number: { contains: search } } },
+        ];
+      }
+
+      const total = await withTimeout(prisma.stockMovement.count({ where }), ACTION_TIMEOUT_MS);
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const page = Math.min(requestedPage, totalPages);
+
+      const rows = await withTimeout(
+        prisma.stockMovement.findMany({
+          where,
+          include: {
+            product: { select: { name: true } },
+            actor: { select: { name: true } },
+            order: { select: { order_number: true } },
+          },
+          orderBy: { created_at: "desc" },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+        ACTION_TIMEOUT_MS,
+      );
+
+      return {
+        items: rows.map((m) => ({
+          id: m.id,
+          productId: m.product_id,
+          productName: m.product.name,
+          orderId: m.order_id,
+          orderNumber: m.order?.order_number ?? null,
+          actorId: m.actor_id,
+          actorName: m.actor?.name ?? "Sistem",
+          movementType: m.movement_type,
+          qtyChange: m.qty_change,
+          availableBefore: m.available_before,
+          availableAfter: m.available_after,
+          reason: m.reason,
+          createdAt: m.created_at.toISOString(),
+        })),
+        total,
+        page,
+        pageSize,
+        totalPages,
+      };
+    } catch (err) {
+      invalidateDatabaseCheck();
+      console.warn("Gagal memuat pagination riwayat stok Chef:", err);
+    }
+  }
+
+  // Fallback in-memory
+  const store = getMemoryStore();
+  const q = search.toLowerCase();
+  const filtered = store.movements
+    .map<ChefStockMovementItem>((m) => ({
+      id: m.id,
+      productId: m.product_id,
+      productName: store.products.get(m.product_id)?.name ?? m.product_id,
+      orderId: null,
+      orderNumber: null,
+      actorId: m.actor_id,
+      actorName: m.actor_name || "Sistem",
+      movementType: m.movement_type,
+      qtyChange: m.qty_change,
+      availableBefore: m.available_before,
+      availableAfter: m.available_after,
+      reason: m.reason,
+      createdAt: m.created_at.toISOString(),
+    }))
+    .filter((m) => {
+      if (movementType !== "ALL" && m.movementType !== movementType) return false;
+      if (!q) return true;
+      return (
+        m.productName.toLowerCase().includes(q) ||
+        m.actorName.toLowerCase().includes(q) ||
+        (m.reason?.toLowerCase().includes(q) ?? false)
+      );
+    });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const start = (page - 1) * pageSize;
+
+  return {
+    items: filtered.slice(start, start + pageSize),
+    total,
+    page,
+    pageSize,
+    totalPages,
+  };
+}
+
+export async function getChefProductionHistoryPageAction(input: {
+  page?: number;
+  pageSize?: number;
+  statusFilter?: string;
+  search?: string;
+}): Promise<PaginatedResult<ChefOrder>> {
+  await requireChef();
+  const pageSize = [10, 20, 50].includes(Number(input.pageSize)) ? Number(input.pageSize) : 10;
+  const requestedPage = Math.max(1, Math.floor(Number(input.page) || 1));
+  const statusFilter = input.statusFilter?.trim() || "ALL";
+  const search = input.search?.trim() || "";
+
+  if (await isDatabaseReady()) {
+    try {
+      const statusCondition =
+        statusFilter === "READY" || statusFilter === "COMPLETED"
+          ? statusFilter
+          : { in: ["READY", "COMPLETED"] };
+
+      const where: Record<string, unknown> = {
+        status: statusCondition,
+        payment: { status: "PAID" },
+      };
+
+      if (search) {
+        where.OR = [
+          { order_number: { contains: search } },
+          { customer_name: { contains: search } },
+          { table: { table_number: { contains: search } } },
+          { items: { some: { product_name_snapshot: { contains: search } } } },
+        ];
+      }
+
+      const total = await withTimeout(prisma.order.count({ where }), ACTION_TIMEOUT_MS);
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const page = Math.min(requestedPage, totalPages);
+
+      const rows = await withTimeout(
+        prisma.order.findMany({
+          where,
+          include: {
+            table: true,
+            payment: true,
+            items: { include: { options: true } },
+          },
+          orderBy: { updated_at: "desc" },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+        ACTION_TIMEOUT_MS,
+      );
+
+      return {
+        items: rows.map((o) => ({
+          id: o.id,
+          orderNumber: o.order_number,
+          source: o.source === "POS" ? "POS" : "WEB",
+          serviceType: o.service_type === "TAKEAWAY" ? "TAKEAWAY" : "DINE_IN",
+          status: o.status as ChefOrder["status"],
+          customerName: o.customer_name,
+          tableNumber: o.table?.table_number ?? null,
+          tableName: o.table?.name ?? null,
+          notes: o.notes ?? null,
+          paymentMethod: o.payment?.method ?? "CASH",
+          paidAt: o.payment?.paid_at ? o.payment.paid_at.toISOString() : null,
+          createdAt: o.created_at.toISOString(),
+          updatedAt: o.updated_at.toISOString(),
+          items: o.items.map((it) => ({
+            id: it.id,
+            productId: it.product_id,
+            productName: it.product_name_snapshot,
+            quantity: it.quantity,
+            itemNotes: it.item_notes ?? null,
+            options: it.options.map((opt) => ({
+              groupName: opt.option_group_name_snapshot,
+              optionName: opt.option_name_snapshot,
+            })),
+          })),
+        })),
+        total,
+        page,
+        pageSize,
+        totalPages,
+      };
+    } catch (err) {
+      invalidateDatabaseCheck();
+      console.warn("Gagal memuat pagination riwayat produksi Chef:", err);
+    }
+  }
+
+  // Fallback in-memory
+  const q = search.toLowerCase();
+  const filtered = Array.from(memoryOrders.values())
+    .filter((o) => o.payment?.status === "PAID" && ["READY", "COMPLETED"].includes(o.status))
+    .map<ChefOrder>((o) => ({
+      id: o.id,
+      orderNumber: o.order_number,
+      source: o.source === "POS" ? "POS" : "WEB",
+      serviceType: o.service_type === "TAKEAWAY" ? "TAKEAWAY" : "DINE_IN",
+      status: o.status as ChefOrder["status"],
+      customerName: o.customer_name,
+      tableNumber: o.table?.table_number ?? null,
+      tableName: o.table?.name ?? null,
+      notes: o.notes ?? null,
+      paymentMethod: o.payment?.method ?? "CASH",
+      paidAt: o.payment?.paid_at ? new Date(o.payment.paid_at).toISOString() : null,
+      createdAt: new Date(o.created_at).toISOString(),
+      updatedAt: new Date(o.created_at).toISOString(),
+      items: o.items.map((it) => ({
+        id: it.id,
+        productId: it.product_id || it.id,
+        productName: it.product_name_snapshot,
+        quantity: it.quantity,
+        itemNotes: it.item_notes ?? null,
+        options: (it.options || []).map((opt) => ({
+          groupName: opt.option_group_name_snapshot,
+          optionName: opt.option_name_snapshot,
+        })),
+      })),
+    }))
+    .filter((o) => {
+      if (statusFilter !== "ALL" && o.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        o.orderNumber.toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        (o.tableNumber?.toLowerCase().includes(q) ?? false) ||
+        o.items.some((i) => i.productName.toLowerCase().includes(q))
+      );
+    });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const start = (page - 1) * pageSize;
+
+  return {
+    items: filtered.slice(start, start + pageSize),
+    total,
+    page,
+    pageSize,
+    totalPages,
+  };
 }
