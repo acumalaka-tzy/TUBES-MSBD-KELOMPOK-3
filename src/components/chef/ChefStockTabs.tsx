@@ -366,9 +366,9 @@ export function ChefStockHistoryTab({
           {[
             { id: "ALL", label: "Semua" },
             { id: "RESTOCK", label: "Tambah Stok" },
-            { id: "ADJUSTMENT", label: "Penyesuaian" },
-            { id: "WASTE", label: "Rusak/Terbuang" },
-            { id: "COMMIT_SALE", label: "Terjual" },
+            { id: "OPNAME_CORRECTION", label: "Penyesuaian" },
+            { id: "DAMAGED_EXPIRED", label: "Rusak/Terbuang" },
+            { id: "SALE_DEDUCTION", label: "Terjual" },
           ].map((t) => (
             <button
               key={t.id}
@@ -425,7 +425,7 @@ export function ChefStockHistoryTab({
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                           m.movementType === "RESTOCK"
                             ? "bg-emerald-500/10 text-emerald-800"
-                            : m.movementType === "WASTE"
+                            : m.movementType === "DAMAGED_EXPIRED"
                               ? "bg-red-500/10 text-red-700"
                               : "bg-amber-500/10 text-amber-800"
                         }`}

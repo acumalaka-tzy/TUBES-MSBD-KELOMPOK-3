@@ -45,7 +45,7 @@ function safeRevalidateChefPaths(orderNumber?: string) {
 export async function getChefDashboardData(): Promise<ChefDashboardPayload> {
   await requireChef();
 
-  const [categories, products] = await Promise.all([
+  const [{ data: categories }, { data: products }] = await Promise.all([
     listAdminCategories(),
     listAdminProducts(),
   ]);
@@ -209,10 +209,10 @@ export async function getChefDashboardData(): Promise<ChefDashboardPayload> {
       paymentMethod: o.payment?.method ?? "CASH",
       paidAt: o.payment?.paid_at ? new Date(o.payment.paid_at).toISOString() : null,
       createdAt: new Date(o.created_at).toISOString(),
-      updatedAt: new Date(o.updated_at || o.created_at).toISOString(),
+      updatedAt: new Date(o.created_at).toISOString(),
       items: o.items.map((it) => ({
         id: it.id,
-        productId: it.product_id,
+        productId: it.product_id || it.id,
         productName: it.product_name_snapshot,
         quantity: it.quantity,
         itemNotes: it.item_notes ?? null,
@@ -228,20 +228,20 @@ export async function getChefDashboardData(): Promise<ChefDashboardPayload> {
   );
   const productionHistory = memPaidOrders.filter((o) => o.status === "COMPLETED");
 
-  const stockMovements: ChefStockMovementItem[] = store.stockMovements.slice(0, 80).map((m) => ({
+  const stockMovements: ChefStockMovementItem[] = store.movements.slice(0, 80).map((m) => ({
     id: m.id,
-    productId: m.productId,
-    productName: m.productName,
-    orderId: m.orderId,
+    productId: m.product_id,
+    productName: store.products.get(m.product_id)?.name ?? m.product_id,
+    orderId: null,
     orderNumber: null,
-    actorId: m.actorId,
-    actorName: m.actorName || "Sistem",
-    movementType: m.movementType,
-    qtyChange: m.qtyChange,
-    availableBefore: m.availableBefore,
-    availableAfter: m.availableAfter,
+    actorId: m.actor_id,
+    actorName: m.actor_name || "Sistem",
+    movementType: m.movement_type,
+    qtyChange: m.qty_change,
+    availableBefore: m.available_before,
+    availableAfter: m.available_after,
     reason: m.reason,
-    createdAt: m.createdAt,
+    createdAt: m.created_at.toISOString(),
   }));
 
   return {
@@ -370,7 +370,6 @@ export async function updateOrderStatusChefAction(input: {
     }
 
     memOrder.status = nextStatus;
-    memOrder.updated_at = new Date();
     safeRevalidateChefPaths(orderNumber);
 
     return {
@@ -415,8 +414,8 @@ export async function adjustMenuStockChefAction(input: {
       input.actionType === "RESTOCK"
         ? "RESTOCK"
         : input.actionType === "WASTE"
-          ? "WASTE"
-          : "ADJUSTMENT";
+          ? "DAMAGED_EXPIRED"
+          : "OPNAME_CORRECTION";
 
     if (await isDatabaseReady()) {
       try {
@@ -517,11 +516,13 @@ export async function adjustMenuStockChefAction(input: {
 
     // Fallback in-memory
     const store = getMemoryStore();
-    const prod = store.products.find((p) => p.id === productId && !p.deletedAt);
-    if (!prod) {
+    const prod = store.products.get(productId);
+    if (!prod || prod.deleted_at) {
       return { success: false, error: "Menu tidak ditemukan." };
     }
-    const before = prod.availableQty;
+    const stk = store.stocks.get(productId);
+    const before = stk?.available_qty ?? 0;
+    const reserved = stk?.reserved_qty ?? 0;
     const after = before + qtyChange;
     if (after < 0) {
       return {
@@ -529,23 +530,32 @@ export async function adjustMenuStockChefAction(input: {
         error: `Stok "${prod.name}" tidak mencukupi (tersedia ${before} porsi). Stok tidak boleh negatif.`,
       };
     }
-    prod.availableQty = after;
-    prod.isAvailable = after > 0;
-    store.stockMovements.unshift({
+    if (stk) {
+      stk.available_qty = after;
+      stk.updated_at = new Date();
+    } else {
+      store.stocks.set(productId, {
+        product_id: productId,
+        available_qty: after,
+        reserved_qty: 0,
+        min_threshold: 5,
+        updated_at: new Date(),
+      });
+    }
+    prod.is_available = after > 0;
+    store.movements.unshift({
       id: memoryId("mov"),
-      productId: prod.id,
-      productName: prod.name,
-      orderId: null,
-      actorId: chef.sub,
-      actorName: chef.name,
-      movementType,
-      qtyChange,
-      availableBefore: before,
-      availableAfter: after,
-      reservedBefore: prod.reservedQty,
-      reservedAfter: prod.reservedQty,
+      product_id: prod.id,
+      actor_id: chef.sub,
+      actor_name: chef.name,
+      movement_type: movementType,
+      qty_change: qtyChange,
+      available_before: before,
+      available_after: after,
+      reserved_before: reserved,
+      reserved_after: reserved,
       reason: cleanReason,
-      createdAt: new Date().toISOString(),
+      created_at: new Date(),
     });
 
     safeRevalidateChefPaths();
