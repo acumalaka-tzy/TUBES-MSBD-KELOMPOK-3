@@ -38,7 +38,7 @@ export function CashierOverviewTab({
 }: CashierOverviewTabProps) {
   const { orders, tables, products, categories } = data;
 
-  // Kalkulasi Metrik Shift Kasir
+  // Kalkulasi Metrik Akun Kasir
   const paidOrders = orders.filter((o) => o.payment.status === "PAID");
   const pendingOrders = orders.filter(
     (o) =>
@@ -67,7 +67,7 @@ export function CashierOverviewTab({
 
   return (
     <div className="space-y-6">
-      {/* 1. Header Banner Shift Kasir */}
+      {/* 1. Header Banner Terminal Kasir */}
       <div className="rounded-2xl border border-border bg-white p-5 shadow-xs">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -109,7 +109,7 @@ export function CashierOverviewTab({
           </div>
           <p className="mt-2 font-mono text-2xl font-black text-foreground">{paidOrders.length}</p>
           <span className="font-mono text-xs font-bold text-emerald-600">
-            {formatRupiah(totalRevenue)} omzet shift
+            {formatRupiah(totalRevenue)} total omzet
           </span>
         </div>
 
