@@ -108,6 +108,7 @@ function mapMemoryOrderToCashierOrder(o: OrderDetailData): CashierOrder {
       amountPaid: Number(o.payment?.amount_paid ?? 0),
       changeAmount: Number(o.payment?.change_amount ?? 0),
       paidAt: paidDate ? paidDate.toISOString() : null,
+      cashierId: (o.payment as { cashier_id?: string | null } | null)?.cashier_id ?? null,
     },
   };
 }
@@ -173,6 +174,7 @@ async function listCashierOrders(): Promise<{ orders: CashierOrder[]; source: "d
           amountPaid: Number(r.payment?.amount_paid ?? 0),
           changeAmount: Number(r.payment?.change_amount ?? 0),
           paidAt: r.payment?.paid_at ? r.payment.paid_at.toISOString() : null,
+          cashierId: r.payment?.cashier_id ?? null,
           cashierName: r.payment?.cashier?.name ?? null,
         },
       }));
@@ -239,6 +241,7 @@ async function listCashierOrders(): Promise<{ orders: CashierOrder[]; source: "d
             amountPaid: Number(r.payment?.amount_paid ?? 0),
             changeAmount: Number(r.payment?.change_amount ?? 0),
             paidAt: r.payment?.paid_at ? r.payment.paid_at.toISOString() : null,
+            cashierId: r.payment?.cashier_id ?? null,
             cashierName: r.payment?.cashier?.name ?? null,
           },
         }));

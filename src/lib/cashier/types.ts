@@ -40,6 +40,7 @@ export interface CashierOrderPayment {
   amountPaid: number;
   changeAmount: number;
   paidAt: string | null;
+  cashierId?: string | null;
   cashierName?: string | null;
 }
 

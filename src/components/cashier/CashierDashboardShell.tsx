@@ -636,9 +636,8 @@ export function CashierDashboardShell({
           {activeTab === "dashboard" && (
             <CashierOverviewTab
               data={data}
-              cashierName={cashierUser.name}
+              cashierId={cashierUser.id}
               onNavigateTab={(tab) => setActiveTab(tab)}
-              onOpenCashModal={(ord) => setCashModalOrder(ord)}
             />
           )}
 
