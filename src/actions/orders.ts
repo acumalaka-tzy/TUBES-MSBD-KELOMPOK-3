@@ -150,6 +150,16 @@ export async function cleanupExpiredOrders(): Promise<number> {
           expiredCount++;
         }
       }
+      // Pastikan meja yang tidak lagi memiliki pesanan aktif ikut dikosongkan
+      const occupiedTables = await prisma.table.findMany({
+        where: { status: "OCCUPIED" },
+        select: { id: true },
+      });
+      for (const tbl of occupiedTables) {
+        await prisma.$transaction(async (tx) => {
+          await syncDbTableSessionLifecycle(tx, tbl.id);
+        });
+      }
     }
   } catch {
     // Abaikan error DB saat tidak tersedia
@@ -852,6 +862,7 @@ export async function createOrder(input: CheckoutInput) {
           },
           {
             actor: { userId: validUserId, role: validUserId ? "CUSTOMER" : "GUEST" },
+            operationName: "CheckoutOrder",
             maxWait: 10000,
             timeout: 20000,
           }

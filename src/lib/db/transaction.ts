@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
 import { getMemoryStore, memoryId } from "@/lib/admin/memory-store";
 import type { AuditLogInput } from "@/lib/admin/audit";
+import { withDistributedTransaction } from "@/lib/db/distributed";
 
 export interface TxActorContext {
   userId?: string | null;
@@ -14,24 +14,12 @@ export interface DbTransactionOptions {
   timeout?: number;
   isolationLevel?: Prisma.TransactionIsolationLevel;
   maxRetries?: number;
+  operationName?: string;
 }
 
 const DEFAULT_MAX_WAIT_MS = 10000;
 const DEFAULT_TIMEOUT_MS = 20000;
-const DEFAULT_MAX_RETRIES = 2;
-
-function isRetryableTxError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const code = (err as { code?: unknown }).code;
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    code === "P2034" ||
-    msg.includes("Deadlock found") ||
-    msg.includes("Lock wait timeout exceeded") ||
-    msg.includes("ER_LOCK_DEADLOCK") ||
-    msg.includes("write conflict")
-  );
-}
+const DEFAULT_MAX_RETRIES = 4;
 
 function toPlainJson(value: unknown): unknown {
   if (value === undefined || value === null) return null;
@@ -61,7 +49,8 @@ export async function bindActorToTransaction(
 }
 
 /**
- * Eksekutor transaksi DB ACID terpusat dengan isolation level, actor binding, dan deadlock retry.
+ * Eksekutor transaksi DB ACID terpusat dengan Distributed 2PC conflict retry (TiDB/MySQL),
+ * isolation level, dan pengikatan actor session variables.
  */
 export async function runDbTransaction<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
@@ -73,30 +62,24 @@ export async function runDbTransaction<T>(
     timeout = DEFAULT_TIMEOUT_MS,
     isolationLevel = Prisma.TransactionIsolationLevel.RepeatableRead,
     maxRetries = DEFAULT_MAX_RETRIES,
+    operationName = "WarkopAcidTx",
   } = options;
 
-  let attempt = 0;
-  while (true) {
-    try {
-      return await prisma.$transaction(
-        async (tx) => {
-          if (actor) {
-            await bindActorToTransaction(tx, actor);
-          }
-          return await fn(tx);
-        },
-        { maxWait, timeout, isolationLevel },
-      );
-    } catch (err) {
-      if (attempt < maxRetries && isRetryableTxError(err)) {
-        attempt++;
-        const backoffMs = 40 * attempt + Math.floor(Math.random() * 40);
-        await new Promise((r) => setTimeout(r, backoffMs));
-        continue;
+  return withDistributedTransaction(
+    async (tx) => {
+      if (actor) {
+        await bindActorToTransaction(tx, actor);
       }
-      throw err;
-    }
-  }
+      return await fn(tx);
+    },
+    {
+      maxWait,
+      timeout,
+      isolationLevel,
+      maxRetries,
+      operationName,
+    },
+  );
 }
 
 /**

@@ -713,6 +713,8 @@ CREATE PROCEDURE sp_release_expired_orders()
 BEGIN
     DECLARE v_done_order      INT DEFAULT FALSE;
     DECLARE v_order_id        VARCHAR(36);
+    DECLARE v_table_id        VARCHAR(36);
+    DECLARE v_active_cnt      INT DEFAULT 0;
     DECLARE v_avail_before    INT;
     DECLARE v_reserved_before INT;
     DECLARE v_avail_after     INT;
@@ -720,12 +722,12 @@ BEGIN
     DECLARE v_release_qty     INT;
 
     DECLARE cur_orders CURSOR FOR
-        SELECT o.id
+        SELECT o.id, o.table_id
         FROM orders o
         LEFT JOIN payments p ON p.order_id = o.id
         WHERE o.status = 'PENDING'
           AND o.expires_at IS NOT NULL
-          AND o.expires_at < CURRENT_TIMESTAMP
+          AND o.expires_at < UTC_TIMESTAMP()
           AND COALESCE(p.status, 'UNPAID') = 'UNPAID'
         FOR UPDATE SKIP LOCKED;
 
@@ -733,7 +735,7 @@ BEGIN
 
     OPEN cur_orders;
     order_loop: LOOP
-        FETCH cur_orders INTO v_order_id;
+        FETCH cur_orders INTO v_order_id, v_table_id;
         IF v_done_order THEN
             LEAVE order_loop;
         END IF;
@@ -793,6 +795,25 @@ BEGIN
         UPDATE payments
         SET status = 'FAILED'
         WHERE order_id = v_order_id AND status = 'UNPAID';
+
+        IF v_table_id IS NOT NULL THEN
+            SELECT COUNT(*)
+            INTO v_active_cnt
+            FROM orders
+            WHERE table_id = v_table_id
+              AND status IN ('PENDING', 'CONFIRMED', 'PREPARING', 'READY');
+
+            IF v_active_cnt = 0 THEN
+                UPDATE tables
+                SET status = 'AVAILABLE'
+                WHERE id = v_table_id;
+
+                UPDATE table_sessions
+                SET status = 'CLOSED',
+                    closed_at = UTC_TIMESTAMP()
+                WHERE table_id = v_table_id AND status = 'ACTIVE';
+            END IF;
+        END IF;
     END LOOP;
     CLOSE cur_orders;
 END//
@@ -1013,7 +1034,6 @@ DELIMITER ;
 -- Buat Roles Database
 CREATE ROLE IF NOT EXISTS 'warkop_admin_role';
 CREATE ROLE IF NOT EXISTS 'warkop_cashier_role';
-CREATE ROLE IF NOT EXISTS 'warkop_chef_role';
 CREATE ROLE IF NOT EXISTS 'warkop_customer_role';
 
 -- A. HAK AKSES ROLE ADMIN:
@@ -1042,20 +1062,7 @@ GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_complete_and_clear_table TO 'warkop
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_commit_reserved_stock TO 'warkop_cashier_role';
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_release_expired_orders TO 'warkop_cashier_role';
 
--- C. HAK AKSES ROLE CHEF (KOKI / KITCHEN STAFF):
--- Bertanggung jawab atas antrean dapur dan ketersediaan stok
-GRANT SELECT ON warkop_agam_db.users TO 'warkop_chef_role';
-GRANT SELECT ON warkop_agam_db.vw_active_kitchen_queue TO 'warkop_chef_role';
-GRANT SELECT ON warkop_agam_db.vw_menu_availability TO 'warkop_chef_role';
-GRANT SELECT, UPDATE (status) ON warkop_agam_db.orders TO 'warkop_chef_role';
-GRANT SELECT ON warkop_agam_db.order_items TO 'warkop_chef_role';
-GRANT SELECT ON warkop_agam_db.order_item_options TO 'warkop_chef_role';
-GRANT SELECT, UPDATE (is_available) ON warkop_agam_db.products TO 'warkop_chef_role';
-GRANT SELECT ON warkop_agam_db.product_stocks TO 'warkop_chef_role';
-GRANT INSERT ON warkop_agam_db.audit_logs TO 'warkop_chef_role';
-GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_get_product_available_stock TO 'warkop_chef_role';
-
--- D. HAK AKSES ROLE CUSTOMER (PELANGGAN):
+-- C. HAK AKSES ROLE CUSTOMER (PELANGGAN):
 -- Hanya diperbolehkan membaca menu aktif, mengelola keranjang, cek validitas token QR, dan membuat pesanan
 GRANT SELECT ON warkop_agam_db.users TO 'warkop_customer_role';
 GRANT SELECT ON warkop_agam_db.vw_menu_availability TO 'warkop_customer_role';
@@ -1079,20 +1086,17 @@ GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_calculate_order_total TO 'warkop_cus
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_reserve_product_stock TO 'warkop_customer_role';
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_release_expired_orders TO 'warkop_customer_role';
 
--- E. BINDING AKUN KONEKSI LEAST-PRIVILEGE DATABASE (MySQL 8.0+ / TiDB)
--- Catatan: Gunakan kredensial berikut di .env (DATABASE_URL_ADMIN, DATABASE_URL_CASHIER, DATABASE_URL_CHEF, DATABASE_URL_CUSTOMER)
+-- D. BINDING AKUN KONEKSI LEAST-PRIVILEGE DATABASE (MySQL 8.0+ / TiDB)
+-- Catatan: Gunakan kredensial berikut di .env (DATABASE_URL_ADMIN, DATABASE_URL_CASHIER, DATABASE_URL_CUSTOMER)
 -- agar koneksi aplikasi menggunakan akun DBMS dengan hak akses terpisah sesuai role.
 CREATE USER IF NOT EXISTS 'warkop_admin_app'@'%' IDENTIFIED BY 'WarkopAdmin#2026';
 CREATE USER IF NOT EXISTS 'warkop_cashier_app'@'%' IDENTIFIED BY 'WarkopCashier#2026';
-CREATE USER IF NOT EXISTS 'warkop_chef_app'@'%' IDENTIFIED BY 'WarkopChef#2026';
 CREATE USER IF NOT EXISTS 'warkop_customer_app'@'%' IDENTIFIED BY 'WarkopCustomer#2026';
 
 GRANT 'warkop_admin_role' TO 'warkop_admin_app'@'%';
 GRANT 'warkop_cashier_role' TO 'warkop_cashier_app'@'%';
-GRANT 'warkop_chef_role' TO 'warkop_chef_app'@'%';
 GRANT 'warkop_customer_role' TO 'warkop_customer_app'@'%';
 
 SET DEFAULT ROLE ALL TO 'warkop_admin_app'@'%';
 SET DEFAULT ROLE ALL TO 'warkop_cashier_app'@'%';
-SET DEFAULT ROLE ALL TO 'warkop_chef_app'@'%';
 SET DEFAULT ROLE ALL TO 'warkop_customer_app'@'%';
