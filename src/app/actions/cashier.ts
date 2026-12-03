@@ -821,19 +821,22 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
     const taxAmount = 0;
     const totalAmount = subtotal;
 
-    const isCashImmediate = input.paymentMethod === "CASH";
-    const amountPaid = isCashImmediate
+    const isCash = input.paymentMethod === "CASH";
+    const isCashImmediate = input.paymentMethod === "CASH" || input.paymentMethod === "QRIS";
+    const amountPaid = isCash
       ? Math.round(Number(input.amountPaid ?? totalAmount))
-      : 0;
+      : isCashImmediate
+        ? totalAmount
+        : 0;
 
-    if (isCashImmediate && amountPaid < totalAmount) {
+    if (isCash && amountPaid < totalAmount) {
       return {
         success: false,
         error: `Nominal bayar tunai kurang dari total tagihan (${totalAmount.toLocaleString("id-ID")}).`,
       };
     }
 
-    const changeAmount = isCashImmediate ? amountPaid - totalAmount : 0;
+    const changeAmount = isCash ? amountPaid - totalAmount : 0;
     const orderNumber = generateOrderNumber();
     const trackingToken = generateTrackingToken();
     const initialOrderStatus = isCashImmediate ? "CONFIRMED" : "PENDING";

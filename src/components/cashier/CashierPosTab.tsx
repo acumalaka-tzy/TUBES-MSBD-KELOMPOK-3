@@ -95,8 +95,8 @@ export function CashierPosTab({
   const [orderNotes, setOrderNotes] = useState<string>("");
   const [cart, setCart] = useState<PosCartItem[]>([]);
 
-  // State Pembayaran Tunai & Kembalian
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "MIDTRANS">("CASH");
+  // State Pembayaran Tunai & QRIS
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "QRIS">("CASH");
   const [cashPaidInput, setCashPaidInput] = useState<string>("");
   const [customCashTouched, setCustomCashTouched] = useState<boolean>(false);
 
@@ -410,7 +410,7 @@ export function CashierPosTab({
         serviceType,
         tableNumber: serviceType === "DINE_IN" ? selectedTableNumber : undefined,
         paymentMethod,
-        amountPaid: paymentMethod === "CASH" ? effectiveCashPaid : 0,
+        amountPaid: paymentMethod === "CASH" ? effectiveCashPaid : totalAmount,
         notes: orderNotes.trim() || undefined,
         items: cart.map((item) => ({
           productId: item.productId,
@@ -872,25 +872,52 @@ export function CashierPosTab({
               )}
             </div>
 
-            {/* 4. Metode Pembayaran: Kasir Khusus Tunai (Cash) */}
+            {/* 4. Metode Pembayaran: Tunai (Cash) atau QRIS */}
             <div className="space-y-3 border-t border-border pt-3">
-              <div className="flex items-center justify-between rounded-xl border border-emerald-600/30 bg-emerald-500/10 p-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="flex size-7 items-center justify-center rounded-lg bg-emerald-600 text-white shrink-0">
-                    <Banknote className="size-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-extrabold text-foreground">Pembayaran Kasir: Tunai (Cash)</p>
-                    <p className="text-[11px] text-muted-foreground">Non-tunai hanya melalui aplikasi pelanggan</p>
-                  </div>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Metode Pembayaran POS
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod("CASH")}
+                    className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-extrabold transition ${
+                      paymentMethod === "CASH"
+                        ? "border-emerald-600 bg-emerald-600 text-white shadow-2xs"
+                        : "border-border bg-white text-foreground hover:bg-[#F4F7F6]"
+                    }`}
+                  >
+                    <Banknote className="size-4 shrink-0" />
+                    <span>Tunai (Cash)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod("QRIS")}
+                    className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-extrabold transition ${
+                      paymentMethod === "QRIS"
+                        ? "border-[#0E2A2E] bg-[#0E2A2E] text-white shadow-2xs"
+                        : "border-border bg-white text-foreground hover:bg-[#F4F7F6]"
+                    }`}
+                  >
+                    <QrCode className="size-4 shrink-0" />
+                    <span>QRIS</span>
+                  </button>
                 </div>
-                <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
-                  Tunai
-                </span>
               </div>
 
+              {paymentMethod === "QRIS" && totalAmount > 0 && (
+                <div className="rounded-xl border border-border bg-[#F4F7F6] p-3 text-xs">
+                  <p className="font-bold text-[#0E2A2E]">Pembayaran QRIS di Kasir</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Pastikan pelanggan sudah memindai QRIS sebesar{" "}
+                    <strong className="text-foreground">{formatRupiah(totalAmount)}</strong> sebelum memproses lunas.
+                  </p>
+                </div>
+              )}
+
               {/* Kalkulator Nominal Tunai & Kembalian Otomatis */}
-              {totalAmount > 0 && (
+              {paymentMethod === "CASH" && totalAmount > 0 && (
                 <div className="space-y-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
                   <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
@@ -975,7 +1002,11 @@ export function CashierPosTab({
 
               <button
                 type="button"
-                disabled={isPending || cart.length === 0 || !isCashSufficient}
+                disabled={
+                  isPending ||
+                  cart.length === 0 ||
+                  (paymentMethod === "CASH" && !isCashSufficient)
+                }
                 onClick={handleSubmitPosOrder}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
