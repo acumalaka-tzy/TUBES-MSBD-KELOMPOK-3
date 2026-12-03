@@ -622,7 +622,7 @@ export function CashierPosTab({
        * PANEL KANAN (5 KOLOM): KERANJANG POS & KALKULATOR PEMBAYARAN
        * =================================================================== */}
       <div className="lg:col-span-5">
-        <div className="sticky top-20 flex flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
+        <div className="sticky top-20 flex max-h-[calc(100vh-6rem)] flex-col overflow-y-auto rounded-2xl border border-border bg-white shadow-sm">
           {/* Header Keranjang POS */}
           <div className="flex items-center justify-between bg-[#0E2A2E] px-5 py-4 text-white">
             <div className="flex items-center gap-2.5">
