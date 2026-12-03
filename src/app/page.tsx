@@ -136,36 +136,27 @@ async function HomeSections() {
         </div>
 
         <div className="mt-5 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 md:grid-cols-4 md:gap-4">
-          {categories.map((c, idx) => {
+          {categories.map((c) => {
             const count = products.filter((p) => p.categoryId === c.id).length;
             return (
               <Link
                 key={c.id}
                 href={`/menu?kategori=${c.slug}`}
-                style={{ animationDelay: `${idx * 60}ms` }}
-                className="animate-fade-slide-up group flex flex-col justify-between rounded-xl border border-border bg-white p-3.5 sm:p-4 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-md active:scale-[0.99]"
+                className="group flex flex-col justify-between rounded-xl border border-border bg-white p-4 transition-colors hover:border-[#0E2A2E]/40 hover:bg-[#F4F7F6]/50"
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xl" aria-hidden>
-                      {c.emoji}
-                    </span>
-                    <span className="rounded-md bg-secondary-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
-                      {count} menu
-                    </span>
-                  </div>
-                  <h3 className="mt-3 text-sm font-bold text-foreground transition-colors group-hover:text-primary">
+                  <h3 className="text-sm font-bold text-foreground transition-colors group-hover:text-[#0E2A2E]">
                     {c.name}
                   </h3>
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                     {c.description}
                   </p>
                 </div>
 
-                <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary">
-                  <span>Lihat pilihan</span>
-                  <ArrowRight className="h-3 w-3" aria-hidden />
-                </span>
+                <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-2.5 text-xs">
+                  <span className="font-mono text-muted-foreground">{count} menu</span>
+                  <span className="font-semibold text-[#0E2A2E]">Lihat</span>
+                </div>
               </Link>
             );
           })}
