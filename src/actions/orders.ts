@@ -33,6 +33,12 @@ import {
   finalizeDbCartAfterCheckout,
   finalizeMemoryCartAfterCheckout,
 } from "@/lib/orders/cart-sync";
+import {
+  lockOrderForUpdate,
+  lockProductStockForUpdate,
+  lockTableForUpdate,
+  runDbTransaction,
+} from "@/lib/db/transaction";
 
 // Background automatic expiry sweep (berjalan ringan di Node runtime)
 const globalForSweeper = globalThis as unknown as {
@@ -79,54 +85,70 @@ export async function cleanupExpiredOrders(): Promise<number> {
       });
 
       for (const order of expiredOrders) {
-        await prisma.$transaction(async (tx) => {
-          await tx.order.update({
-            where: { id: order.id },
-            data: { status: "CANCELLED" },
-          });
-
-          await tx.payment.updateMany({
-            where: { order_id: order.id },
-            data: { status: "FAILED" },
-          });
-
-          for (const item of order.items) {
-            const stock = await tx.productStock.findUnique({
-              where: { product_id: item.product_id },
-            });
-            if (stock) {
-              const availAfter = stock.available_qty + item.quantity;
-              const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
-              await tx.productStock.update({
-                where: { product_id: item.product_id },
-                data: { available_qty: availAfter, reserved_qty: resAfter },
-              });
-              await tx.product.update({
-                where: { id: item.product_id },
-                data: { is_available: availAfter > 0 },
-              });
-              await tx.stockMovement.create({
-                data: {
-                  product_id: item.product_id,
-                  order_id: order.id,
-                  movement_type: "RELEASE_RESERVE",
-                  qty_change: item.quantity,
-                  available_before: stock.available_qty,
-                  available_after: availAfter,
-                  reserved_before: stock.reserved_qty,
-                  reserved_after: resAfter,
-                  reason: `Batas waktu pembayaran pesanan ${order.order_number} habis`,
-                },
-              });
+        const processed = await runDbTransaction(
+          async (tx) => {
+            const lockedOrder = await lockOrderForUpdate(tx, order.order_number);
+            if (!lockedOrder || lockedOrder.status !== "PENDING") {
+              return false;
             }
-          }
+            const lockedPay = await tx.payment.findUnique({
+              where: { order_id: lockedOrder.id },
+              select: { status: true },
+            });
+            if (lockedPay?.status === "PAID") {
+              return false;
+            }
 
-          if (order.table_id) {
-            await syncDbTableSessionLifecycle(tx, order.table_id);
-          }
-        });
-        safeRevalidate(`/orders/${order.order_number}`);
-        expiredCount++;
+            await tx.order.update({
+              where: { id: lockedOrder.id },
+              data: { status: "CANCELLED" },
+            });
+
+            await tx.payment.updateMany({
+              where: { order_id: lockedOrder.id },
+              data: { status: "FAILED" },
+            });
+
+            for (const item of order.items) {
+              const stock = await lockProductStockForUpdate(tx, item.product_id);
+              if (stock) {
+                const availAfter = stock.available_qty + item.quantity;
+                const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
+                await tx.productStock.update({
+                  where: { product_id: item.product_id },
+                  data: { available_qty: availAfter, reserved_qty: resAfter },
+                });
+                await tx.product.update({
+                  where: { id: item.product_id },
+                  data: { is_available: availAfter > 0 },
+                });
+                await tx.stockMovement.create({
+                  data: {
+                    product_id: item.product_id,
+                    order_id: lockedOrder.id,
+                    movement_type: "RELEASE_RESERVE",
+                    qty_change: item.quantity,
+                    available_before: stock.available_qty,
+                    available_after: availAfter,
+                    reserved_before: stock.reserved_qty,
+                    reserved_after: resAfter,
+                    reason: `Batas waktu pembayaran pesanan ${order.order_number} habis`,
+                  },
+                });
+              }
+            }
+
+            if (lockedOrder.table_id) {
+              await syncDbTableSessionLifecycle(tx, lockedOrder.table_id);
+            }
+            return true;
+          },
+          { actor: { userId: null, role: "SYSTEM" } },
+        );
+        if (processed) {
+          safeRevalidate(`/orders/${order.order_number}`);
+          expiredCount++;
+        }
       }
     }
   } catch {
@@ -213,77 +235,87 @@ export async function cancelPendingOrderAction(orderNumber: string): Promise<{
     // Coba di Prisma DB bila tersambung
     if (await isDatabaseReady()) {
       try {
-        const order = await prisma.order.findUnique({
-          where: { order_number: orderNumber },
-          include: { items: true, payment: true },
-        });
+        const txResult = await runDbTransaction(async (tx) => {
+          const lockedOrder = await lockOrderForUpdate(tx, orderNumber);
+          if (!lockedOrder) return { found: false as const };
 
-        if (order) {
+          const order = await tx.order.findUnique({
+            where: { id: lockedOrder.id },
+            include: { items: true, payment: true },
+          });
+          if (!order) return { found: false as const };
+
           if (order.status !== "PENDING" && order.payment?.status === "PAID") {
             return {
-              success: false,
+              found: true as const,
+              blocked: true as const,
               error: "Pesanan yang sudah lunas tidak dapat dibatalkan secara otomatis.",
             };
           }
           if (order.status === "CANCELLED") {
-            return { success: true, message: "Pesanan sudah berstatus dibatalkan." };
+            return { found: true as const, alreadyCancelled: true as const };
+          }
+
+          await tx.order.update({
+            where: { id: order.id },
+            data: { status: "CANCELLED" },
+          });
+
+          await tx.payment.updateMany({
+            where: { order_id: order.id },
+            data: { status: "FAILED" },
+          });
+
+          for (const item of order.items) {
+            const stock = await lockProductStockForUpdate(tx, item.product_id);
+            if (stock) {
+              const availAfter = stock.available_qty + item.quantity;
+              const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
+              await tx.productStock.update({
+                where: { product_id: item.product_id },
+                data: { available_qty: availAfter, reserved_qty: resAfter },
+              });
+              await tx.product.update({
+                where: { id: item.product_id },
+                data: { is_available: availAfter > 0 },
+              });
+              await tx.stockMovement.create({
+                data: {
+                  product_id: item.product_id,
+                  order_id: order.id,
+                  movement_type: "RELEASE_RESERVE",
+                  qty_change: item.quantity,
+                  available_before: stock.available_qty,
+                  available_after: availAfter,
+                  reserved_before: stock.reserved_qty,
+                  reserved_after: resAfter,
+                  reason: `Pembatalan pesanan PENDING ${order.order_number}`,
+                },
+              });
+            }
           }
 
           let sessionClosed = false;
-          await prisma.$transaction(async (tx) => {
-            await tx.order.update({
-              where: { id: order.id },
-              data: { status: "CANCELLED" },
-            });
+          if (order.table_id) {
+            const syncRes = await syncDbTableSessionLifecycle(tx, order.table_id);
+            sessionClosed = syncRes.closed;
+          }
+          return { found: true as const, sessionClosed };
+        });
 
-            await tx.payment.updateMany({
-              where: { order_id: order.id },
-              data: { status: "FAILED" },
-            });
-
-            for (const item of order.items) {
-              const stock = await tx.productStock.findUnique({
-                where: { product_id: item.product_id },
-              });
-              if (stock) {
-                const availAfter = stock.available_qty + item.quantity;
-                const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
-                await tx.productStock.update({
-                  where: { product_id: item.product_id },
-                  data: { available_qty: availAfter, reserved_qty: resAfter },
-                });
-                await tx.product.update({
-                  where: { id: item.product_id },
-                  data: { is_available: availAfter > 0 },
-                });
-                await tx.stockMovement.create({
-                  data: {
-                    product_id: item.product_id,
-                    order_id: order.id,
-                    movement_type: "RELEASE_RESERVE",
-                    qty_change: item.quantity,
-                    available_before: stock.available_qty,
-                    available_after: availAfter,
-                    reserved_before: stock.reserved_qty,
-                    reserved_after: resAfter,
-                    reason: `Pembatalan pesanan PENDING ${order.order_number}`,
-                  },
-                });
-              }
-            }
-
-            if (order.table_id) {
-              const syncRes = await syncDbTableSessionLifecycle(tx, order.table_id);
-              sessionClosed = syncRes.closed;
-            }
-          });
-
+        if (txResult.found) {
+          if ("blocked" in txResult && txResult.blocked) {
+            return { success: false, error: txResult.error };
+          }
+          if ("alreadyCancelled" in txResult && txResult.alreadyCancelled) {
+            return { success: true, message: "Pesanan sudah berstatus dibatalkan." };
+          }
           safeRevalidate(`/orders/${orderNumber}`);
           safeRevalidate("/checkout");
           safeRevalidate("/cashier");
           return {
             success: true,
-            message: sessionClosed
+            message: txResult.sessionClosed
               ? "Pesanan dibatalkan dan meja telah dikosongkan."
               : "Pesanan dibatalkan. Bill lain pada sesi meja ini masih aktif.",
           };
@@ -561,10 +593,10 @@ export async function createOrder(input: CheckoutInput) {
         : storeSettings.digitalExpiryMinutes;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
 
-    // 6A. Jalankan melalui Prisma MySQL (ACID) jika DB tersedia
+    // 6A. Jalankan melalui Prisma MySQL (ACID + Row-Level Pessimistic Locking FOR UPDATE) jika DB tersedia
     if (dbReady) {
       try {
-        const created = await prisma.$transaction(
+        const created = await runDbTransaction(
           async (tx) => {
             let selectedTableId: string | null = null;
             let resolvedTableSessionId: string | null = null;
@@ -572,7 +604,7 @@ export async function createOrder(input: CheckoutInput) {
 
             if (input.serviceType === "DINE_IN" && input.tableNumber) {
               const { raw, clean, padded } = normalizeTableNumber(input.tableNumber);
-              const table = await tx.table.findFirst({
+              const foundTable = await tx.table.findFirst({
                 where: {
                   OR: [
                     { table_number: raw },
@@ -580,7 +612,10 @@ export async function createOrder(input: CheckoutInput) {
                     { table_number: padded },
                   ],
                 },
+                select: { id: true, table_number: true },
               });
+
+              const table = foundTable ? await lockTableForUpdate(tx, foundTable.id) : null;
 
               if (table) {
                 selectedTableId = table.id;
@@ -688,9 +723,8 @@ export async function createOrder(input: CheckoutInput) {
                 throw new Error(`Menu "${item.name}" saat ini sedang habis atau dinonaktifkan.`);
               }
 
-              const stock = await tx.productStock.findUnique({
-                where: { product_id: resolvedProductId },
-              });
+              // Kunci baris stok pesimistik (FOR UPDATE) sebelum cek ketersediaan
+              const stock = await lockProductStockForUpdate(tx, resolvedProductId);
 
               if (stock) {
                 if (stock.available_qty < item.quantity) {
@@ -816,7 +850,11 @@ export async function createOrder(input: CheckoutInput) {
               tableSessionToken: resolvedTableSessionToken,
             };
           },
-          { maxWait: 10000, timeout: 20000 }
+          {
+            actor: { userId: validUserId, role: validUserId ? "CUSTOMER" : "GUEST" },
+            maxWait: 10000,
+            timeout: 20000,
+          }
         );
 
         // Sinkronkan juga fallback memori cart

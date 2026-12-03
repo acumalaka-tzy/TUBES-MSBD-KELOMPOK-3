@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { signAuthToken, verifyAuthToken, type AuthTokenPayload, type AuthUser, type UserRole } from "./jwt";
 import { hasRole } from "./rbac";
+import { verifyLiveUserRoleAccess } from "@/lib/db/db-access";
 
 export const AUTH_COOKIE_NAME = "warkop_auth_session";
 export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 hari
@@ -74,6 +75,13 @@ export async function requireRole(allowedRoles: UserRole[]): Promise<AuthTokenPa
   if (!hasRole(session.role, allowedRoles)) {
     throw new Error(
       `FORBIDDEN: Akses ditolak. Role "${session.role}" tidak memiliki izin yang diperlukan.`
+    );
+  }
+  // Verifikasi ulang hak akses & status aktif user langsung ke database (anti stale-JWT)
+  const dbCheck = await verifyLiveUserRoleAccess(session.sub, allowedRoles);
+  if (!dbCheck.allowed) {
+    throw new Error(
+      `FORBIDDEN: ${dbCheck.reason || "Hak akses akun tidak valid atau telah dinonaktifkan."}`
     );
   }
   return session;

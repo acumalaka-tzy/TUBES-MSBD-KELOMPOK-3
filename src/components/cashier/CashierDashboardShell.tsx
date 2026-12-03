@@ -332,7 +332,7 @@ export function CashierDashboardShell({
               <form action={logoutAction}>
                 <button
                   type="submit"
-                  title="Keluar Shift (Logout)"
+                  title="Keluar (Logout)"
                   className="cursor-pointer rounded-lg p-1.5 text-white/60 transition-colors hover:bg-red-500/20 hover:text-red-400"
                 >
                   <LogOut className="h-4 w-4" />
@@ -371,7 +371,7 @@ export function CashierDashboardShell({
 
               <div className="min-w-0">
                 <h2 className="truncate text-sm font-black tracking-tight text-foreground sm:text-lg">
-                  Shift Operasional Kasir — {cashierUser.name}
+                  Terminal Kasir — {cashierUser.name}
                 </h2>
                 <p className="line-clamp-1 text-[11px] text-muted-foreground sm:text-xs">
                   Pantau antrean pesanan real-time, input POS manual, konfirmasi tunai, dan cetak struk.

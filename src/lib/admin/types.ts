@@ -227,6 +227,14 @@ export interface DailySalesItem {
   netAmount: number;
 }
 
+export interface FinancialChartPoint {
+  key: string;
+  label: string;
+  ordersCount: number;
+  grossAmount: number;
+  netAmount: number;
+}
+
 export interface ProductPerformanceItem {
   productId: string;
   productName: string;
@@ -269,6 +277,7 @@ export interface DetailedSalesReport {
     totalItemsSold: number;
   };
   dailySales: DailySalesItem[];
+  chartSeries: FinancialChartPoint[];
   paymentBreakdown: PaymentBreakdownItem[];
   serviceBreakdown: ServiceBreakdownItem[];
   productPerformance: ProductPerformanceItem[];
