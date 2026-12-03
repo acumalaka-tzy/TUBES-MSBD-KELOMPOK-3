@@ -37,34 +37,34 @@ export function HeroStorefrontCard({ address }: { address: string }) {
       }}
       title="Klik untuk melihat lokasi Warkop Agam di bagian bawah halaman"
       aria-label="Lihat lokasi Warkop Agam di bagian bawah halaman"
-      className="animate-fade-scale-in group block mx-auto w-full max-w-[340px] sm:max-w-[400px] lg:max-w-[440px] overflow-hidden rounded-2xl border border-border bg-white shadow-md transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1 hover:border-primary/60 hover:shadow-xl active:scale-[0.99] cursor-pointer"
+      className="group block mx-auto w-full max-w-[360px] sm:max-w-[420px] lg:max-w-[460px] overflow-hidden rounded-xl border border-border bg-white transition-colors hover:border-[#0E2A2E]/40 cursor-pointer"
     >
       <figure>
-        <div className="relative aspect-[4/3] sm:aspect-[4/3.5] lg:aspect-[4/3.2] w-full overflow-hidden bg-secondary-bg">
+        <div className="relative aspect-[4/3] w-full overflow-hidden bg-secondary-bg">
           <Image
             src={OUTLET_PROFILE.storefrontImage}
             alt={OUTLET_PROFILE.storefrontAlt}
             fill
             priority
-            sizes="(max-width: 768px) 95vw, 450px"
-            className="object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
+            sizes="(max-width: 768px) 95vw, 460px"
+            className="object-cover"
           />
-          <span className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1 text-[11px] font-bold text-white shadow-sm backdrop-blur-xs transition-colors group-hover:bg-primary">
+          <span className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors group-hover:bg-[#0E2A2E]">
             <MapPin className="h-3 w-3" aria-hidden />
             <span>Lihat Lokasi</span>
           </span>
         </div>
-        <figcaption className="border-t border-border p-3.5 sm:p-4">
+        <figcaption className="border-t border-border p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs sm:text-sm font-extrabold text-foreground transition-colors group-hover:text-primary">
+            <p className="text-sm font-bold text-foreground transition-colors group-hover:text-[#0E2A2E]">
               {OUTLET_PROFILE.brandTitle}
             </p>
             <ArrowRight
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-300 group-hover:translate-x-1 group-hover:text-primary"
+              className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-[#0E2A2E]"
               aria-hidden
             />
           </div>
-          <p className="mt-0.5 text-[11px] sm:text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             {address}
           </p>
         </figcaption>

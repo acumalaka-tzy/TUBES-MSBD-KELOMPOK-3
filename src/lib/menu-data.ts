@@ -1363,7 +1363,7 @@ export const sampleRestaurant: RestaurantInfo = {
   name: "Warkop Agam",
   address: "Jalan Berdikari Baru 21, 20155 Padang Bulan, North Sumatra",
   whatsapp: "6281361425142",
-  openingHours: "Buka 24 Jam (Setiap Hari)",
+  openingHours: "",
   isWebOrderingOpen: true,
 };
 

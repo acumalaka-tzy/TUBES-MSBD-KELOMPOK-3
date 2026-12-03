@@ -12,95 +12,48 @@ import { getOutletSnapshot } from "@/lib/restaurant-snapshot";
 
 /** Bagian Beranda yang memuat Hero Profil Restoran & Seluruh Seksi Terkait. */
 async function HomeSections() {
-  const { catalog, tableStats } = await getOutletSnapshot();
+  const { catalog } = await getOutletSnapshot();
   const { categories, products, restaurant } = catalog;
 
   const flaggedBest = products.filter((p) => p.bestSeller);
   const bestSellers = flaggedBest.length > 0 ? flaggedBest : products.slice(0, 4);
 
-  const metrics = [
-    {
-      label: "Jam Operasional",
-      value: restaurant.openingHours.toLowerCase().includes("24 jam") ? "24 Jam" : "Setiap Hari",
-      sub: restaurant.openingHours,
-    },
-    {
-      label: "Sajian Tersedia",
-      value: `${products.length} Menu`,
-      sub: `${categories.length} kategori pilihan`,
-    },
-    {
-      label: "Area Makan",
-      value: `${tableStats.totalTables} Meja`,
-      sub: `${tableStats.totalTables} meja • ${tableStats.totalSeats} kursi`,
-    },
-  ];
-
   return (
     <>
-      {/* Hero & Profil Outlet Berdikari (Versi Bersih & Gambar Diperbesar) */}
-      <section className="border-b border-border bg-secondary-bg text-foreground">
-        <div className="mx-auto grid max-w-6xl items-center gap-8 px-4 py-8 sm:gap-10 sm:py-10 md:grid-cols-12 md:py-14">
+      {/* Hero Section Minimalis Warkop Agam Medan */}
+      <section className="border-b border-border bg-white text-foreground">
+        <div className="mx-auto grid max-w-6xl items-center gap-8 px-4 py-10 sm:gap-12 sm:py-14 md:grid-cols-12 md:py-16">
           <div className="order-2 min-w-0 md:order-1 md:col-span-7">
-            <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-foreground sm:text-4xl lg:text-[2.65rem]">
+            <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-[#0E2A2E] sm:text-4xl lg:text-5xl">
               {restaurant.name} Medan
             </h1>
 
-            <p className="mt-1.5 text-xs font-semibold text-primary sm:text-sm">
-              &ldquo;{OUTLET_PROFILE.tagline}&rdquo; · {OUTLET_PROFILE.menuAddressNote}
+            <p className="mt-3 text-base font-semibold text-foreground sm:text-lg">
+              Nongki, Ngopi, dan Nikmati Hidangan Favorit.
             </p>
 
-            <div className="mt-4 max-w-2xl space-y-2.5 text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              <p>
-                {restaurant.name} Outlet Berdikari berlokasi di {restaurant.address} dan melayani
-                pelanggan {restaurant.openingHours.toLowerCase()}. Tersedia {products.length} menu
-                khas warkop Medan dan Aceh dalam {categories.length} kategori, mulai dari Kopi
-                Sanger, TST, Teh Tarik, dan Soda Badak hingga Indomie Bangladesh, Mie Aceh, Roti
-                Cane, Nasi Goreng, serta Aneka Jus Segar.
-              </p>
-              <p>
-                Pengunjung dapat menikmati Wi-Fi gratis serta stop kontak di area makan berkapasitas{" "}
-                {tableStats.totalTables} meja ({tableStats.totalSeats} kursi), memesan langsung dari
-                meja lewat scan QR atau Takeaway, lalu menyelesaikan pembayaran melalui Midtrans
-                (QRIS, E-Wallet, Virtual Account) maupun tunai di kasir.
-              </p>
-            </div>
+            <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              Tempat menikmati kopi, makanan, dan suasana santai bersama teman di Padang Bulan, Medan.
+            </p>
 
-            {/* Metrik 3 Kolom Ringkas */}
-            <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3.5">
-              {metrics.map((m) => (
-                <div
-                  key={m.label}
-                  className="min-w-0 rounded-xl border border-border bg-white px-3.5 py-3 shadow-2xs"
-                >
-                  <p className="text-[11px] font-semibold text-muted-foreground">{m.label}</p>
-                  <p className="mt-0.5 text-base font-extrabold text-foreground sm:text-lg">
-                    {m.value}
-                  </p>
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{m.sub}</p>
-                </div>
-              ))}
-            </div>
-
-            {/* Tombol Aksi */}
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+            {/* Dua Tombol Utama */}
+            <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
                 href="/menu"
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-bold text-white transition-colors hover:bg-primary-hover shadow-2xs"
+                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#0E2A2E] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#163d42]"
               >
-                <span>Jelajahi Menu</span>
-                <ArrowRight className="h-4 w-4" aria-hidden />
+                Jelajahi Menu
               </Link>
               <Link
                 href="/checkout"
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-white px-5 text-sm font-bold text-foreground transition-colors hover:border-primary hover:text-primary shadow-2xs"
+                className="inline-flex h-11 items-center justify-center rounded-lg border border-border bg-white px-6 text-sm font-semibold text-foreground transition-colors hover:border-[#0E2A2E]/40 hover:bg-[#F4F7F6]"
               >
-                <span>Pesan Sekarang</span>
+                Pesan Sekarang
               </Link>
             </div>
           </div>
 
-          {/* Foto Resmi Outlet Warkop Agam Berdikari (Klik langsung menuju lokasi di bawah) */}
+          {/* Foto Resmi Outlet Warkop Agam */}
           <div className="order-1 md:order-2 md:col-span-5">
             <HeroStorefrontCard address={restaurant.address} />
           </div>

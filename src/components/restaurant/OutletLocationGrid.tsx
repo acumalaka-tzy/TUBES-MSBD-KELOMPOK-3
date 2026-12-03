@@ -114,10 +114,13 @@ export function OutletLocationGrid({
           </div>
 
           <div className="mt-5 space-y-3 border-t border-border pt-4 text-xs">
-            <div className="flex items-center gap-2.5 text-foreground">
-              <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="font-semibold">{restaurant.openingHours}</span>
-            </div>
+            {restaurant.openingHours &&
+              !restaurant.openingHours.toLowerCase().includes("24 jam") && (
+                <div className="flex items-center gap-2.5 text-foreground">
+                  <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                  <span className="font-semibold">{restaurant.openingHours}</span>
+                </div>
+              )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <a
