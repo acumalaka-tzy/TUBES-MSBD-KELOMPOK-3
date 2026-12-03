@@ -49,6 +49,17 @@ export const INITIAL_MOCK_USERS: MockUserRecord[] = [
     deleted_at: null,
   },
   {
+    id: "usr-chef-001",
+    name: "Chef Dapur Utama",
+    email: "chef@gmail.com",
+    phone: "081260003001",
+    // bcrypt hash untuk "chef123"
+    password_hash: "$2b$10$zRs16VoCZ0HXglwsq4Ts5O3sUYCpRfDHpCtpm1lk.Ij8WuxY7pOU2",
+    role: "CHEF",
+    is_active: true,
+    deleted_at: null,
+  },
+  {
     id: "usr-cust-001",
     name: "Andi Saputra",
     email: "andi.customer@gmail.com",
