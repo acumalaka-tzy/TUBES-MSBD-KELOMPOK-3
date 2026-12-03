@@ -734,7 +734,6 @@ export function CashierPosTab({
 
                 {selectedTableNumber && (
                   <div className="flex items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                    <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
                     <span>
                       Pesanan akan disajikan ke{" "}
                       <strong className="font-extrabold text-foreground">
