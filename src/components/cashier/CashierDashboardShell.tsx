@@ -7,7 +7,6 @@ import {
   Boxes,
   Calculator,
   CheckCircle2,
-  ChefHat,
   History,
   KeyRound,
   LayoutDashboard,
@@ -16,7 +15,6 @@ import {
   Search,
   Volume2,
   VolumeX,
-  Wallet,
   X,
   XCircle,
   Utensils,
@@ -182,8 +180,7 @@ export function CashierDashboardShell({
     return () => clearInterval(interval);
   }, [refreshDashboardData]);
 
-  const { metrics, settings, dataSource } = data;
-  const activeCookingAndReady = metrics.preparingCount + metrics.readyCount;
+  const { metrics } = data;
 
   const navMenuItems: {
     key: CashierTabKey;
@@ -528,109 +525,6 @@ export function CashierDashboardShell({
               </button>
             </div>
           )}
-
-          {/* 4 TOP STAT METRIC CARDS (Seragam dengan AdminDashboardShell) */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {/* Card 1: Perlu Tindakan / Konfirmasi Tunai */}
-            <div
-              onClick={() => setActiveTab("queue")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Perlu Tindakan Kasir
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                  <BellRing className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {metrics.needActionCount}{" "}
-                <span className="font-sans text-xs font-bold text-muted-foreground">
-                  pesanan aktif
-                </span>
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-700">
-                <span>{metrics.unpaidCashCount} menunggu bayar tunai</span>
-              </p>
-            </div>
-
-            {/* Card 2: Sedang Disiapkan & Siap Saji */}
-            <div
-              onClick={() => setActiveTab("queue")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Dapur &amp; Siap Saji
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-50 text-purple-600">
-                  <ChefHat className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {activeCookingAndReady}{" "}
-                <span className="font-sans text-xs font-bold text-muted-foreground">
-                  dalam proses
-                </span>
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                <span>
-                  {metrics.preparingCount} dimasak • {metrics.readyCount} siap saji
-                </span>
-              </p>
-            </div>
-
-            {/* Card 3: Status Meja Dine-In */}
-            <div
-              onClick={() => setActiveTab("tables")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Status Meja Dine-In
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                  <Utensils className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {metrics.occupiedTablesCount}{" "}
-                <span className="font-sans text-xs font-bold text-muted-foreground">
-                  / {metrics.totalActiveTablesCount} terisi
-                </span>
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                <span>
-                  {Math.max(0, metrics.totalActiveTablesCount - metrics.occupiedTablesCount)} meja
-                  kosong siap pakai
-                </span>
-              </p>
-            </div>
-
-            {/* Card 4: Penjualan Lunas Hari Ini */}
-            <div
-              onClick={() => setActiveTab("history")}
-              className="cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">
-                  Penerimaan Kasir Hari Ini
-                </span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <Wallet className="h-4 w-4" />
-                </div>
-              </div>
-              <p className="mt-2 font-mono text-xl font-black tracking-tight text-foreground xl:text-2xl">
-                {formatRupiah(metrics.todayRevenue)}
-              </p>
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                <span>
-                  {metrics.paidOrdersCount} transaksi lunas dari {metrics.todayOrdersCount} order
-                </span>
-              </p>
-            </div>
-          </div>
 
           {/* KONTEN TAB AKTIF */}
           {activeTab === "dashboard" && (
