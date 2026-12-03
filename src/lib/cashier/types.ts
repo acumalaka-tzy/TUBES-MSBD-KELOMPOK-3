@@ -10,8 +10,7 @@ export type CashierTabKey =
   | "queue"
   | "pos"
   | "tables"
-  | "history"
-  | "stock";
+  | "history";
 
 export type QueueFilterKey = "action" | "preparing" | "ready" | "done" | "all";
 

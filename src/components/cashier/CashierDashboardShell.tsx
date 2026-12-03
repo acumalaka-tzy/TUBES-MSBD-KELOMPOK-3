@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BellRing,
-  Boxes,
   Calculator,
   CheckCircle2,
   History,
@@ -31,7 +30,7 @@ import { CashierOverviewTab } from "./CashierOverviewTab";
 import { CashierQueueTab } from "./CashierQueueTab";
 import { CashierPosTab } from "./CashierPosTab";
 import { CashierTablesTab } from "./CashierTablesTab";
-import { CashierHistoryTab, CashierStockTab } from "./CashierHistoryStockTabs";
+import { CashierHistoryTab } from "./CashierHistoryStockTabs";
 import { CashierPaymentModal } from "./CashierPaymentModal";
 import { CashierReceiptModal } from "./CashierReceiptModal";
 
@@ -218,11 +217,6 @@ export function CashierDashboardShell({
       label: "Riwayat & Cetak Struk",
       icon: History,
     },
-    {
-      key: "stock",
-      label: "Cek Stok Menu",
-      icon: Boxes,
-    },
   ];
 
   return (
@@ -374,9 +368,7 @@ export function CashierDashboardShell({
                         ? "POS Kasir"
                         : activeTab === "tables"
                           ? "Status Meja"
-                          : activeTab === "history"
-                            ? "Riwayat Transaksi"
-                            : "Stok Menu"}
+                          : "Riwayat Transaksi"}
                 </h2>
               </div>
             </div>
@@ -572,14 +564,6 @@ export function CashierDashboardShell({
               searchQuery={searchQuery}
               onOpenReceiptModal={(ord) => setReceiptModalOrder(ord)}
               onOpenCashModal={(ord) => setCashModalOrder(ord)}
-            />
-          )}
-
-          {activeTab === "stock" && (
-            <CashierStockTab
-              categories={data.categories}
-              products={data.products}
-              searchQuery={searchQuery}
             />
           )}
         </main>
