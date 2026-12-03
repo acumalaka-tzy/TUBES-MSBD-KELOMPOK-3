@@ -21,7 +21,7 @@ async function HomeSections() {
   return (
     <>
       {/* Hero Section Minimalis Warkop Agam Medan */}
-      <section className="border-b border-border bg-white text-foreground">
+      <section className="border-b border-border bg-secondary-bg text-foreground">
         <div className="mx-auto grid max-w-6xl items-center gap-8 px-4 py-10 sm:gap-12 sm:py-14 md:grid-cols-12 md:py-16">
           <div className="order-2 min-w-0 md:order-1 md:col-span-7">
             <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-[#0E2A2E] sm:text-4xl lg:text-5xl">
