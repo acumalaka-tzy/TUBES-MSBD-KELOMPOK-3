@@ -150,7 +150,6 @@ export default function LacakPage() {
   >({});
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const [filterTab, setFilterTab] = useState<OrderFilterTab>("ALL");
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [reorderFeedback, setReorderFeedback] = useState<string | null>(null);
@@ -244,10 +243,6 @@ export default function LacakPage() {
           setLiveOverrides((prev) => ({ ...prev, ...nextOverrides }));
         }
       }
-
-      setLastSyncedAt(
-        new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-      );
     } catch (err) {
       console.warn("Gagal sinkron DB orders:", err);
       setViewer((prev) => (prev.resolved ? prev : { resolved: true, userId: null, userName: null }));
@@ -367,12 +362,7 @@ export default function LacakPage() {
         />
         <div className="relative flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-bold text-[#FFD7CD]">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" aria-hidden />
-              <Sparkles className="h-3.5 w-3.5" aria-hidden />
-              Live Order Tracker
-            </span>
-            <h1 className="mt-2.5 text-2xl font-black tracking-tight text-white sm:text-3xl">
+            <h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
               Lacak Status Pesanan
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-white/75 sm:text-sm">
@@ -575,11 +565,6 @@ export default function LacakPage() {
                   <h2 className="text-sm font-bold uppercase tracking-wider text-foreground">
                     Riwayat Pesanan ({allOrders.length})
                   </h2>
-                  {lastSyncedAt && (
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
-                      Live · {lastSyncedAt}
-                    </span>
-                  )}
                 </div>
 
                 <button

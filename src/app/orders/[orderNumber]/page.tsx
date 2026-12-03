@@ -36,21 +36,23 @@ function OrderTrackingContent({ params }: PageProps) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const [timeLeft, setTimeLeft] = useState<string>("");
   const [reorderSuccess, setReorderSuccess] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const { addItem, openCart } = useCart();
 
-  const handleCancelOrder = async () => {
-    if (!confirm("Batalkan pesanan ini dan kosongkan meja kembali?")) return;
+  const handleConfirmCancelOrder = async () => {
+    setCancelError(null);
     setIsCancelling(true);
     try {
       const res = await cancelPendingOrderAction(orderNumber);
       if (res.success) {
+        setShowCancelModal(false);
         await fetchOrder();
       } else {
-        alert(res.error || "Gagal membatalkan pesanan.");
+        setCancelError(res.error || "Gagal membatalkan pesanan.");
       }
     } finally {
       setIsCancelling(false);
@@ -85,9 +87,6 @@ function OrderTrackingContent({ params }: PageProps) {
       const res = await getOrderDetail(orderNumber);
       if (res.success && res.data) {
         setOrder(res.data);
-        setLastSyncedAt(
-          new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-        );
       } else {
         setError(res.error || "Pesanan tidak ditemukan.");
       }
@@ -206,12 +205,6 @@ function OrderTrackingContent({ params }: PageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {lastSyncedAt && (
-            <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-200 sm:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden />
-              <span>Live · {lastSyncedAt}</span>
-            </span>
-          )}
           <button
             type="button"
             onClick={handleCopyTrackingLink}
@@ -313,7 +306,10 @@ function OrderTrackingContent({ params }: PageProps) {
               </p>
               <button
                 type="button"
-                onClick={handleCancelOrder}
+                onClick={() => {
+                  setCancelError(null);
+                  setShowCancelModal(true);
+                }}
                 disabled={isCancelling}
                 className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 transition cursor-pointer disabled:opacity-50"
               >
@@ -345,6 +341,51 @@ function OrderTrackingContent({ params }: PageProps) {
           </div>
         </div>
       </div>
+
+      {/* Modal Konfirmasi Pembatalan Pesanan */}
+      {showCancelModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-foreground">
+                Batalkan Pesanan {order.order_number}?
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Pesanan akan dibatalkan, stok menu dikembalikan, dan meja yang terhubung akan dikosongkan kembali.
+              </p>
+            </div>
+
+            {cancelError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {cancelError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                disabled={isCancelling}
+                className="cursor-pointer rounded-xl border border-border px-4 py-2 text-xs font-bold text-muted-foreground hover:bg-secondary-bg disabled:opacity-50"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCancelOrder}
+                disabled={isCancelling}
+                className="cursor-pointer rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isCancelling ? "Membatalkan..." : "Ya, Batalkan Pesanan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
