@@ -12,6 +12,11 @@ import { hashPassword } from "@/lib/auth/password";
 import { memoryUsers, type MockUserRecord } from "@/lib/auth/mock-users";
 import { recordAuditLog } from "@/lib/admin/audit";
 import { errorMessage, invalidateDatabaseCheck, isDatabaseReady, withTimeout } from "@/lib/admin/db";
+import {
+  lockProductStockForUpdate,
+  recordAuditLogInTx,
+  runDbTransaction,
+} from "@/lib/db/transaction";
 import { getMemoryStore, memoryId, type MemOptionGroup } from "@/lib/admin/memory-store";
 import {
   ADJUSTMENT_REASONS,
@@ -59,6 +64,9 @@ async function requireAdmin(): Promise<AuthTokenPayload> {
   if (user && !user.isActive) {
     throw new Error("Akun Administrator Anda sedang dinonaktifkan.");
   }
+  if (user && user.role !== "ADMIN") {
+    throw new Error("Hak akses Administrator Anda telah dicabut.");
+  }
   return session;
 }
 
@@ -105,67 +113,84 @@ export async function upsertCategoryAction(input: CategoryInput): Promise<Action
     if (await isDatabaseReady()) {
       try {
         if (data.id) {
-          const prev = await withTimeout(prisma.category.findUnique({ where: { id: data.id } }), ACTION_TIMEOUT_MS);
-          if (!prev) return { success: false, error: "Kategori tidak ditemukan." };
-
           const updated = await withTimeout(
-            prisma.category.update({
-              where: { id: data.id },
-              data: {
-                name: data.name,
-                slug: finalSlug,
-                description: desc,
-                sort_order: data.sortOrder,
-                is_active: data.isActive,
+            runDbTransaction(
+              async (tx) => {
+                const prev = await tx.category.findUnique({ where: { id: data.id } });
+                if (!prev) throw new Error("NOT_FOUND:Kategori tidak ditemukan.");
+
+                const next = await tx.category.update({
+                  where: { id: data.id },
+                  data: {
+                    name: data.name,
+                    slug: finalSlug,
+                    description: desc,
+                    sort_order: data.sortOrder,
+                    is_active: data.isActive,
+                  },
+                });
+
+                await recordAuditLogInTx(tx, {
+                  actorId: admin.sub,
+                  actorName: admin.name,
+                  actorRole: admin.role,
+                  entityName: "categories",
+                  entityId: next.id,
+                  action: "UPDATE_CATEGORY",
+                  oldData: { name: prev.name, slug: prev.slug, is_active: prev.is_active, sort_order: prev.sort_order },
+                  newData: { name: next.name, slug: next.slug, is_active: next.is_active, sort_order: next.sort_order },
+                });
+
+                return next;
               },
-            }),
+              { actor: { userId: admin.sub, role: admin.role } },
+            ),
             ACTION_TIMEOUT_MS,
           );
-
-          await recordAuditLog({
-            actorId: admin.sub,
-            actorName: admin.name,
-            actorRole: admin.role,
-            entityName: "categories",
-            entityId: updated.id,
-            action: "UPDATE_CATEGORY",
-            oldData: { name: prev.name, slug: prev.slug, is_active: prev.is_active, sort_order: prev.sort_order },
-            newData: { name: updated.name, slug: updated.slug, is_active: updated.is_active, sort_order: updated.sort_order },
-          });
 
           revalidateCatalogAndAdmin();
           return { success: true, message: `Kategori "${updated.name}" berhasil diperbarui.` };
         }
 
         const created = await withTimeout(
-          prisma.category.create({
-            data: {
-              id: memoryId("cat"),
-              name: data.name,
-              slug: finalSlug,
-              description: desc,
-              sort_order: data.sortOrder,
-              is_active: data.isActive,
+          runDbTransaction(
+            async (tx) => {
+              const row = await tx.category.create({
+                data: {
+                  id: memoryId("cat"),
+                  name: data.name,
+                  slug: finalSlug,
+                  description: desc,
+                  sort_order: data.sortOrder,
+                  is_active: data.isActive,
+                },
+              });
+
+              await recordAuditLogInTx(tx, {
+                actorId: admin.sub,
+                actorName: admin.name,
+                actorRole: admin.role,
+                entityName: "categories",
+                entityId: row.id,
+                action: "CREATE_CATEGORY",
+                oldData: null,
+                newData: { name: row.name, slug: row.slug, is_active: row.is_active },
+              });
+
+              return row;
             },
-          }),
+            { actor: { userId: admin.sub, role: admin.role } },
+          ),
           ACTION_TIMEOUT_MS,
         );
-
-        await recordAuditLog({
-          actorId: admin.sub,
-          actorName: admin.name,
-          actorRole: admin.role,
-          entityName: "categories",
-          entityId: created.id,
-          action: "CREATE_CATEGORY",
-          oldData: null,
-          newData: { name: created.name, slug: created.slug, is_active: created.is_active },
-        });
 
         revalidateCatalogAndAdmin();
         return { success: true, message: `Kategori "${created.name}" berhasil ditambahkan.` };
       } catch (err) {
         const msg = errorMessage(err);
+        if (msg.startsWith("NOT_FOUND:")) {
+          return { success: false, error: msg.replace("NOT_FOUND:", "") };
+        }
         if (msg.includes("Unique constraint") || msg.includes("Duplicate entry")) {
           return { success: false, error: `Slug kategori "${finalSlug}" sudah digunakan.` };
         }
@@ -245,33 +270,40 @@ export async function softDeleteCategoryAction(categoryId: string, reason?: stri
     const cleanReason = reason?.trim() || "Diarsipkan oleh Admin (Soft Delete)";
 
     if (await isDatabaseReady()) {
-      const prev = await withTimeout(prisma.category.findUnique({ where: { id: categoryId } }), ACTION_TIMEOUT_MS);
-      if (!prev) return { success: false, error: "Kategori tidak ditemukan." };
-      if (prev.deleted_at) return { success: false, error: "Kategori sudah diarsipkan." };
+      const res = await withTimeout(
+        runDbTransaction(
+          async (tx) => {
+            const prev = await tx.category.findUnique({ where: { id: categoryId } });
+            if (!prev) return { ok: false as const, error: "Kategori tidak ditemukan." };
+            if (prev.deleted_at) return { ok: false as const, error: "Kategori sudah diarsipkan." };
 
-      const now = new Date();
-      await withTimeout(
-        prisma.category.update({
-          where: { id: categoryId },
-          data: { deleted_at: now, is_active: false },
-        }),
+            const now = new Date();
+            await tx.category.update({
+              where: { id: categoryId },
+              data: { deleted_at: now, is_active: false },
+            });
+
+            await recordAuditLogInTx(tx, {
+              actorId: admin.sub,
+              actorName: admin.name,
+              actorRole: admin.role,
+              entityName: "categories",
+              entityId: categoryId,
+              action: "SOFT_DELETE_CATEGORY",
+              oldData: { name: prev.name, is_active: prev.is_active, deleted_at: null },
+              newData: { name: prev.name, is_active: false, deleted_at: now.toISOString() },
+              reason: cleanReason,
+            });
+            return { ok: true as const, name: prev.name };
+          },
+          { actor: { userId: admin.sub, role: admin.role } },
+        ),
         ACTION_TIMEOUT_MS,
       );
 
-      await recordAuditLog({
-        actorId: admin.sub,
-        actorName: admin.name,
-        actorRole: admin.role,
-        entityName: "categories",
-        entityId: categoryId,
-        action: "SOFT_DELETE_CATEGORY",
-        oldData: { name: prev.name, is_active: prev.is_active, deleted_at: null },
-        newData: { name: prev.name, is_active: false, deleted_at: now.toISOString() },
-        reason: cleanReason,
-      });
-
+      if (!res.ok) return { success: false, error: res.error };
       revalidateCatalogAndAdmin();
-      return { success: true, message: `Kategori "${prev.name}" berhasil diarsipkan (Soft Delete).` };
+      return { success: true, message: `Kategori "${res.name}" berhasil diarsipkan (Soft Delete).` };
     }
 
     const store = getMemoryStore();
@@ -306,31 +338,38 @@ export async function restoreCategoryAction(categoryId: string): Promise<ActionR
     const admin = await requireAdmin();
 
     if (await isDatabaseReady()) {
-      const prev = await withTimeout(prisma.category.findUnique({ where: { id: categoryId } }), ACTION_TIMEOUT_MS);
-      if (!prev) return { success: false, error: "Kategori tidak ditemukan." };
+      const res = await withTimeout(
+        runDbTransaction(
+          async (tx) => {
+            const prev = await tx.category.findUnique({ where: { id: categoryId } });
+            if (!prev) return { ok: false as const, error: "Kategori tidak ditemukan." };
 
-      await withTimeout(
-        prisma.category.update({
-          where: { id: categoryId },
-          data: { deleted_at: null, is_active: true },
-        }),
+            await tx.category.update({
+              where: { id: categoryId },
+              data: { deleted_at: null, is_active: true },
+            });
+
+            await recordAuditLogInTx(tx, {
+              actorId: admin.sub,
+              actorName: admin.name,
+              actorRole: admin.role,
+              entityName: "categories",
+              entityId: categoryId,
+              action: "RESTORE_CATEGORY",
+              oldData: { name: prev.name, deleted_at: prev.deleted_at },
+              newData: { name: prev.name, is_active: true, deleted_at: null },
+              reason: "Dipulihkan dari arsip oleh Admin",
+            });
+            return { ok: true as const, name: prev.name };
+          },
+          { actor: { userId: admin.sub, role: admin.role } },
+        ),
         ACTION_TIMEOUT_MS,
       );
 
-      await recordAuditLog({
-        actorId: admin.sub,
-        actorName: admin.name,
-        actorRole: admin.role,
-        entityName: "categories",
-        entityId: categoryId,
-        action: "RESTORE_CATEGORY",
-        oldData: { name: prev.name, deleted_at: prev.deleted_at },
-        newData: { name: prev.name, is_active: true, deleted_at: null },
-        reason: "Dipulihkan dari arsip oleh Admin",
-      });
-
+      if (!res.ok) return { success: false, error: res.error };
       revalidateCatalogAndAdmin();
-      return { success: true, message: `Kategori "${prev.name}" berhasil dipulihkan.` };
+      return { success: true, message: `Kategori "${res.name}" berhasil dipulihkan.` };
     }
 
     const store = getMemoryStore();
@@ -820,33 +859,40 @@ export async function softDeleteProductAction(productId: string, reason?: string
     const cleanReason = reason?.trim() || "Soft delete menu agar histori laporan penjualan tetap terjaga";
 
     if (await isDatabaseReady()) {
-      const prev = await withTimeout(prisma.product.findUnique({ where: { id: productId } }), ACTION_TIMEOUT_MS);
-      if (!prev) return { success: false, error: "Produk tidak ditemukan." };
-      if (prev.deleted_at) return { success: false, error: "Menu ini sudah diarsipkan." };
+      const res = await withTimeout(
+        runDbTransaction(
+          async (tx) => {
+            const prev = await tx.product.findUnique({ where: { id: productId } });
+            if (!prev) return { ok: false as const, error: "Produk tidak ditemukan." };
+            if (prev.deleted_at) return { ok: false as const, error: "Menu ini sudah diarsipkan." };
 
-      const now = new Date();
-      await withTimeout(
-        prisma.product.update({
-          where: { id: productId },
-          data: { deleted_at: now, is_available: false },
-        }),
+            const now = new Date();
+            await tx.product.update({
+              where: { id: productId },
+              data: { deleted_at: now, is_available: false },
+            });
+
+            await recordAuditLogInTx(tx, {
+              actorId: admin.sub,
+              actorName: admin.name,
+              actorRole: admin.role,
+              entityName: "products",
+              entityId: productId,
+              action: "SOFT_DELETE_PRODUCT",
+              oldData: { name: prev.name, is_available: prev.is_available, deleted_at: null },
+              newData: { name: prev.name, is_available: false, deleted_at: now.toISOString() },
+              reason: cleanReason,
+            });
+            return { ok: true as const, name: prev.name };
+          },
+          { actor: { userId: admin.sub, role: admin.role } },
+        ),
         ACTION_TIMEOUT_MS,
       );
 
-      await recordAuditLog({
-        actorId: admin.sub,
-        actorName: admin.name,
-        actorRole: admin.role,
-        entityName: "products",
-        entityId: productId,
-        action: "SOFT_DELETE_PRODUCT",
-        oldData: { name: prev.name, is_available: prev.is_available, deleted_at: null },
-        newData: { name: prev.name, is_available: false, deleted_at: now.toISOString() },
-        reason: cleanReason,
-      });
-
+      if (!res.ok) return { success: false, error: res.error };
       revalidateCatalogAndAdmin();
-      return { success: true, message: `Menu "${prev.name}" diarsipkan (Soft Delete). Riwayat penjualan tetap aman.` };
+      return { success: true, message: `Menu "${res.name}" diarsipkan (Soft Delete). Riwayat penjualan tetap aman.` };
     }
 
     const store = getMemoryStore();
@@ -882,35 +928,42 @@ export async function restoreProductAction(productId: string): Promise<ActionRes
     const admin = await requireAdmin();
 
     if (await isDatabaseReady()) {
-      const prev = await withTimeout(
-        prisma.product.findUnique({ where: { id: productId }, include: { stock: true } }),
+      const res = await withTimeout(
+        runDbTransaction(
+          async (tx) => {
+            const prev = await tx.product.findUnique({
+              where: { id: productId },
+              include: { stock: true },
+            });
+            if (!prev) return { ok: false as const, error: "Produk tidak ditemukan." };
+
+            const avail = (prev.stock?.available_qty ?? 0) > 0;
+            await tx.product.update({
+              where: { id: productId },
+              data: { deleted_at: null, is_available: avail },
+            });
+
+            await recordAuditLogInTx(tx, {
+              actorId: admin.sub,
+              actorName: admin.name,
+              actorRole: admin.role,
+              entityName: "products",
+              entityId: productId,
+              action: "RESTORE_PRODUCT",
+              oldData: { name: prev.name, deleted_at: prev.deleted_at },
+              newData: { name: prev.name, deleted_at: null, is_available: avail },
+              reason: "Dipulihkan dari arsip Soft Delete",
+            });
+            return { ok: true as const, name: prev.name };
+          },
+          { actor: { userId: admin.sub, role: admin.role } },
+        ),
         ACTION_TIMEOUT_MS,
       );
-      if (!prev) return { success: false, error: "Produk tidak ditemukan." };
 
-      const avail = (prev.stock?.available_qty ?? 0) > 0;
-      await withTimeout(
-        prisma.product.update({
-          where: { id: productId },
-          data: { deleted_at: null, is_available: avail },
-        }),
-        ACTION_TIMEOUT_MS,
-      );
-
-      await recordAuditLog({
-        actorId: admin.sub,
-        actorName: admin.name,
-        actorRole: admin.role,
-        entityName: "products",
-        entityId: productId,
-        action: "RESTORE_PRODUCT",
-        oldData: { name: prev.name, deleted_at: prev.deleted_at },
-        newData: { name: prev.name, deleted_at: null, is_available: avail },
-        reason: "Dipulihkan dari arsip Soft Delete",
-      });
-
+      if (!res.ok) return { success: false, error: res.error };
       revalidateCatalogAndAdmin();
-      return { success: true, message: `Menu "${prev.name}" berhasil dipulihkan.` };
+      return { success: true, message: `Menu "${res.name}" berhasil dipulihkan.` };
     }
 
     const store = getMemoryStore();
@@ -1203,74 +1256,73 @@ export async function adjustStockAction(input: z.infer<typeof AdjustStockSchema>
       let newAvailable = 0;
 
       await withTimeout(
-        prisma.$transaction(async (tx) => {
-          const product = await tx.product.findUnique({ where: { id: productId } });
-          if (!product) throw new Error("Produk tidak ditemukan.");
-          productName = product.name;
+        runDbTransaction(
+          async (tx) => {
+            const product = await tx.product.findUnique({ where: { id: productId } });
+            if (!product) throw new Error("Produk tidak ditemukan.");
+            productName = product.name;
 
-          const lockedRows = await tx.$queryRaw<Array<{ available_qty: number; reserved_qty: number }>>`
-            SELECT available_qty, reserved_qty FROM product_stocks WHERE product_id = ${productId} FOR UPDATE
-          `;
+            const current = await lockProductStockForUpdate(tx, productId);
+            oldAvailable = current?.available_qty ?? 0;
+            const reserved = current?.reserved_qty ?? 0;
 
-          const current = lockedRows[0];
-          oldAvailable = current?.available_qty ?? 0;
-          const reserved = current?.reserved_qty ?? 0;
+            const { availableAfter, qtyChange } = computeStockAdjustment(oldAvailable, adjustmentType, qty);
+            newAvailable = availableAfter;
 
-          const { availableAfter, qtyChange } = computeStockAdjustment(oldAvailable, adjustmentType, qty);
-          newAvailable = availableAfter;
+            if (current) {
+              await tx.productStock.update({
+                where: { product_id: productId },
+                data: { available_qty: availableAfter },
+              });
+            } else {
+              await tx.productStock.create({
+                data: {
+                  id: memoryId("stk"),
+                  product_id: productId,
+                  available_qty: availableAfter,
+                  reserved_qty: 0,
+                  min_threshold: 5,
+                },
+              });
+            }
 
-          if (current) {
-            await tx.productStock.update({
-              where: { product_id: productId },
-              data: { available_qty: availableAfter },
+            await tx.product.update({
+              where: { id: productId },
+              data: { is_available: syncProductAvailability(product.deleted_at, availableAfter) },
             });
-          } else {
-            await tx.productStock.create({
+
+            const dbActorId = await resolveDbActorId(tx, admin.sub);
+            await tx.stockMovement.create({
               data: {
-                id: memoryId("stk"),
+                id: memoryId("mov"),
                 product_id: productId,
-                available_qty: availableAfter,
-                reserved_qty: 0,
-                min_threshold: 5,
+                actor_id: dbActorId,
+                movement_type: adjustmentType,
+                qty_change: qtyChange,
+                available_before: oldAvailable,
+                available_after: availableAfter,
+                reserved_before: reserved,
+                reserved_after: reserved,
+                reason: fullReason,
               },
             });
-          }
 
-          await tx.product.update({
-            where: { id: productId },
-            data: { is_available: syncProductAvailability(product.deleted_at, availableAfter) },
-          });
-
-          const dbActorId = await resolveDbActorId(tx, admin.sub);
-          await tx.stockMovement.create({
-            data: {
-              id: memoryId("mov"),
-              product_id: productId,
-              actor_id: dbActorId,
-              movement_type: adjustmentType,
-              qty_change: qtyChange,
-              available_before: oldAvailable,
-              available_after: availableAfter,
-              reserved_before: reserved,
-              reserved_after: reserved,
+            await recordAuditLogInTx(tx, {
+              actorId: admin.sub,
+              actorName: admin.name,
+              actorRole: admin.role,
+              entityName: "product_stocks",
+              entityId: productId,
+              action: `ADJUST_STOCK_${adjustmentType}`,
+              oldData: { product_name: productName, available_qty: oldAvailable },
+              newData: { product_name: productName, available_qty: newAvailable },
               reason: fullReason,
-            },
-          });
-        }),
+            });
+          },
+          { actor: { userId: admin.sub, role: admin.role } },
+        ),
         ACTION_TIMEOUT_MS,
       );
-
-      await recordAuditLog({
-        actorId: admin.sub,
-        actorName: admin.name,
-        actorRole: admin.role,
-        entityName: "product_stocks",
-        entityId: productId,
-        action: `ADJUST_STOCK_${adjustmentType}`,
-        oldData: { product_name: productName, available_qty: oldAvailable },
-        newData: { product_name: productName, available_qty: newAvailable },
-        reason: fullReason,
-      });
 
       revalidateCatalogAndAdmin();
       return {
@@ -1456,66 +1508,68 @@ export async function updateStoreSettingsAction(input: StoreSettingsInput): Prom
     const cleanReason = d.reason?.trim() || "Pembaruan pengaturan operasional restoran oleh Admin";
 
     if (await isDatabaseReady()) {
-      const current = await withTimeout(
-        prisma.restaurantSetting.findFirst({ orderBy: { updated_at: "desc" } }),
-        ACTION_TIMEOUT_MS,
-      );
-      const targetId = current?.id ?? "set-main-001";
-      const dbActorId = await resolveDbActorId(prisma, admin.sub);
-
-      const oldSnapshot = current
-        ? {
-            restaurant_name: current.restaurant_name,
-            is_web_ordering_open: current.is_web_ordering_open,
-            opening_hours: current.opening_hours,
-          }
-        : null;
-
       await withTimeout(
-        prisma.restaurantSetting.upsert({
-          where: { id: targetId },
-          update: {
-            restaurant_name: d.restaurantName,
-            address: d.address || null,
-            phone_whatsapp: d.phoneWhatsapp,
-            opening_hours: d.openingHours,
-            is_web_ordering_open: d.isWebOrderingOpen,
-            digital_expiry_minutes: d.digitalExpiryMinutes,
-            cash_expiry_minutes: d.cashExpiryMinutes,
-            receipt_footer_note: d.receiptFooterNote || null,
-            updated_by: dbActorId,
+        runDbTransaction(
+          async (tx) => {
+            const current = await tx.restaurantSetting.findFirst({ orderBy: { updated_at: "desc" } });
+            const targetId = current?.id ?? "set-main-001";
+            const dbActorId = await resolveDbActorId(tx, admin.sub);
+
+            const oldSnapshot = current
+              ? {
+                  restaurant_name: current.restaurant_name,
+                  is_web_ordering_open: current.is_web_ordering_open,
+                  opening_hours: current.opening_hours,
+                }
+              : null;
+
+            await tx.restaurantSetting.upsert({
+              where: { id: targetId },
+              update: {
+                restaurant_name: d.restaurantName,
+                address: d.address || null,
+                phone_whatsapp: d.phoneWhatsapp,
+                opening_hours: d.openingHours,
+                is_web_ordering_open: d.isWebOrderingOpen,
+                digital_expiry_minutes: d.digitalExpiryMinutes,
+                cash_expiry_minutes: d.cashExpiryMinutes,
+                receipt_footer_note: d.receiptFooterNote || null,
+                updated_by: dbActorId,
+              },
+              create: {
+                id: targetId,
+                restaurant_name: d.restaurantName,
+                address: d.address || null,
+                phone_whatsapp: d.phoneWhatsapp,
+                opening_hours: d.openingHours,
+                is_web_ordering_open: d.isWebOrderingOpen,
+                digital_expiry_minutes: d.digitalExpiryMinutes,
+                cash_expiry_minutes: d.cashExpiryMinutes,
+                receipt_footer_note: d.receiptFooterNote || null,
+                updated_by: dbActorId,
+              },
+            });
+
+            await recordAuditLogInTx(tx, {
+              actorId: admin.sub,
+              actorName: admin.name,
+              actorRole: admin.role,
+              entityName: "restaurant_settings",
+              entityId: targetId,
+              action: "UPDATE_RESTAURANT_SETTINGS",
+              oldData: oldSnapshot,
+              newData: {
+                restaurant_name: d.restaurantName,
+                is_web_ordering_open: d.isWebOrderingOpen,
+                opening_hours: d.openingHours,
+              },
+              reason: cleanReason,
+            });
           },
-          create: {
-            id: targetId,
-            restaurant_name: d.restaurantName,
-            address: d.address || null,
-            phone_whatsapp: d.phoneWhatsapp,
-            opening_hours: d.openingHours,
-            is_web_ordering_open: d.isWebOrderingOpen,
-            digital_expiry_minutes: d.digitalExpiryMinutes,
-            cash_expiry_minutes: d.cashExpiryMinutes,
-            receipt_footer_note: d.receiptFooterNote || null,
-            updated_by: dbActorId,
-          },
-        }),
+          { actor: { userId: admin.sub, role: admin.role } },
+        ),
         ACTION_TIMEOUT_MS,
       );
-
-      await recordAuditLog({
-        actorId: admin.sub,
-        actorName: admin.name,
-        actorRole: admin.role,
-        entityName: "restaurant_settings",
-        entityId: targetId,
-        action: "UPDATE_RESTAURANT_SETTINGS",
-        oldData: oldSnapshot,
-        newData: {
-          restaurant_name: d.restaurantName,
-          is_web_ordering_open: d.isWebOrderingOpen,
-          opening_hours: d.openingHours,
-        },
-        reason: cleanReason,
-      });
 
       revalidateCatalogAndAdmin();
       return { success: true, message: "Pengaturan toko berhasil disimpan." };
@@ -1606,58 +1660,65 @@ export async function createTableAction(input: CreateTableInput): Promise<Action
 
     if (await isDatabaseReady()) {
       try {
-        const existing = await withTimeout(
-          prisma.table.findUnique({ where: { table_number: d.tableNumber } }),
-          ACTION_TIMEOUT_MS,
-        );
-        if (existing) {
-          return { success: false, error: `Nomor meja "${d.tableNumber}" sudah digunakan.` };
-        }
+        const txRes = await withTimeout(
+          runDbTransaction(
+            async (tx) => {
+              const existing = await tx.table.findUnique({ where: { table_number: d.tableNumber } });
+              if (existing) {
+                return { ok: false as const, error: `Nomor meja "${d.tableNumber}" sudah digunakan.` };
+              }
 
-        const tableId = memoryId("tbl");
-        const qrId = memoryId("tqr");
-
-        const newTable = await withTimeout(
-          prisma.table.create({
-            data: {
-              id: tableId,
-              table_number: d.tableNumber,
-              name: d.name,
-              capacity: d.capacity,
-              status: d.status,
-              is_active: d.status !== "INACTIVE",
-              qr_codes: {
-                create: {
-                  id: qrId,
-                  token: initialToken,
-                  is_active: true,
-                  generated_by: admin.sub,
+              const tableId = memoryId("tbl");
+              const qrId = memoryId("tqr");
+              const newTable = await tx.table.create({
+                data: {
+                  id: tableId,
+                  table_number: d.tableNumber,
+                  name: d.name,
+                  capacity: d.capacity,
+                  status: d.status,
+                  is_active: d.status !== "INACTIVE",
+                  qr_codes: {
+                    create: {
+                      id: qrId,
+                      token: initialToken,
+                      is_active: true,
+                      generated_by: admin.sub,
+                    },
+                  },
                 },
-              },
+              });
+
+              await recordAuditLogInTx(tx, {
+                actorId: admin.sub,
+                actorName: admin.name,
+                actorRole: admin.role,
+                entityName: "tables",
+                entityId: newTable.id,
+                action: "CREATE_TABLE",
+                oldData: null,
+                newData: {
+                  table_number: newTable.table_number,
+                  name: newTable.name,
+                  capacity: newTable.capacity,
+                  status: newTable.status,
+                  initial_token: initialToken,
+                },
+              });
+              return { ok: true as const, table: newTable };
             },
-          }),
+            { actor: { userId: admin.sub, role: admin.role } },
+          ),
           ACTION_TIMEOUT_MS,
         );
 
-        await recordAuditLog({
-          actorId: admin.sub,
-          actorName: admin.name,
-          actorRole: admin.role,
-          entityName: "tables",
-          entityId: newTable.id,
-          action: "CREATE_TABLE",
-          oldData: null,
-          newData: {
-            table_number: newTable.table_number,
-            name: newTable.name,
-            capacity: newTable.capacity,
-            status: newTable.status,
-            initial_token: initialToken,
-          },
-        });
+        if (!txRes.ok) return { success: false, error: txRes.error };
 
         safeRevalidate("/admin");
-        return { success: true, message: `Meja "${newTable.name}" (${newTable.table_number}) berhasil ditambahkan.` };
+        return {
+          success: true,
+          message: `Meja "${txRes.table.name}" (${txRes.table.table_number}) berhasil ditambahkan.`,
+        };
       } catch (err) {
         invalidateDatabaseCheck();
         console.warn("Prisma error createTable, fallback ke in-memory:", err);
@@ -2321,44 +2382,68 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
 
     if (await isDatabaseReady()) {
       try {
-        // Cek duplikasi email atau nomor telepon
-        const existing = await withTimeout(
-          prisma.user.findFirst({
-            where: {
-              OR: [
-                ...(cleanEmail ? [{ email: cleanEmail }] : []),
-                { phone: cleanPhone },
-              ],
+        const txRes = await withTimeout(
+          runDbTransaction(
+            async (tx) => {
+              const existing = await tx.user.findFirst({
+                where: {
+                  OR: [
+                    ...(cleanEmail ? [{ email: cleanEmail }] : []),
+                    { phone: cleanPhone },
+                  ],
+                },
+              });
+              if (existing) {
+                return {
+                  ok: false as const,
+                  error:
+                    existing.phone === cleanPhone
+                      ? "Nomor telepon ini sudah digunakan oleh akun lain."
+                      : "Email ini sudah digunakan oleh akun lain.",
+                };
+              }
+
+              const newId = memoryId("usr");
+              const createdUser = await tx.user.create({
+                data: {
+                  id: newId,
+                  name: d.name,
+                  email: cleanEmail,
+                  phone: cleanPhone,
+                  password_hash: hashedPassword,
+                  role: d.role,
+                  is_active: true,
+                },
+              });
+
+              await recordAuditLogInTx(tx, {
+                actorId: admin.sub,
+                actorName: admin.name,
+                actorRole: admin.role,
+                entityName: "users",
+                entityId: createdUser.id,
+                action: "CREATE_STAFF_ACCOUNT",
+                oldData: null,
+                newData: {
+                  name: createdUser.name,
+                  email: createdUser.email,
+                  phone: createdUser.phone,
+                  role: createdUser.role,
+                },
+              });
+
+              return { ok: true as const, user: createdUser };
             },
-          }),
+            { actor: { userId: admin.sub, role: admin.role } },
+          ),
           ACTION_TIMEOUT_MS,
         );
 
-        if (existing) {
-          return {
-            success: false,
-            error: existing.phone === cleanPhone
-              ? "Nomor telepon ini sudah digunakan oleh akun lain."
-              : "Email ini sudah digunakan oleh akun lain.",
-          };
+        if (!txRes.ok) {
+          return { success: false, error: txRes.error };
         }
 
-        const newId = memoryId("usr");
-        const createdUser = await withTimeout(
-          prisma.user.create({
-            data: {
-              id: newId,
-              name: d.name,
-              email: cleanEmail,
-              phone: cleanPhone,
-              password_hash: hashedPassword,
-              role: d.role,
-              is_active: true,
-            },
-          }),
-          ACTION_TIMEOUT_MS,
-        );
-
+        const createdUser = txRes.user;
         // Sinkronkan ke memory store juga agar transparan
         memoryUsers.set(createdUser.id, {
           id: createdUser.id,
@@ -2366,24 +2451,8 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
           email: createdUser.email,
           phone: createdUser.phone,
           password_hash: createdUser.password_hash || hashedPassword,
-          role: createdUser.role as "ADMIN" | "CASHIER" | "CUSTOMER",
+          role: createdUser.role as "ADMIN" | "CASHIER" | "CHEF" | "CUSTOMER",
           is_active: createdUser.is_active,
-        });
-
-        await recordAuditLog({
-          actorId: admin.sub,
-          actorName: admin.name,
-          actorRole: admin.role,
-          entityName: "users",
-          entityId: createdUser.id,
-          action: "CREATE_STAFF_ACCOUNT",
-          oldData: null,
-          newData: {
-            name: createdUser.name,
-            email: createdUser.email,
-            phone: createdUser.phone,
-            role: createdUser.role,
-          },
         });
 
         safeRevalidate("/admin");
@@ -2577,41 +2646,47 @@ export async function toggleStaffStatusAction(userId: string, isActive: boolean)
 
     if (await isDatabaseReady()) {
       try {
-        const prev = await withTimeout(
-          prisma.user.findUnique({ where: { id: userId } }),
-          ACTION_TIMEOUT_MS,
-        );
-        if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
+        const txRes = await withTimeout(
+          runDbTransaction(
+            async (tx) => {
+              const prev = await tx.user.findUnique({ where: { id: userId } });
+              if (!prev) return { ok: false as const, error: "Data staf tidak ditemukan." };
 
-        const updated = await withTimeout(
-          prisma.user.update({
-            where: { id: userId },
-            data: { is_active: isActive },
-          }),
+              const updated = await tx.user.update({
+                where: { id: userId },
+                data: { is_active: isActive },
+              });
+
+              await recordAuditLogInTx(tx, {
+                actorId: admin.sub,
+                actorName: admin.name,
+                actorRole: admin.role,
+                entityName: "users",
+                entityId: updated.id,
+                action: "TOGGLE_STAFF_STATUS",
+                oldData: { is_active: prev.is_active },
+                newData: { is_active: updated.is_active },
+                reason: isActive ? "Akun staf diaktifkan kembali" : "Akun staf dinonaktifkan sementara",
+              });
+
+              return { ok: true as const, user: updated };
+            },
+            { actor: { userId: admin.sub, role: admin.role } },
+          ),
           ACTION_TIMEOUT_MS,
         );
+
+        if (!txRes.ok) return { success: false, error: txRes.error };
 
         const memRecord = memoryUsers.get(userId);
         if (memRecord) {
           memRecord.is_active = isActive;
         }
 
-        await recordAuditLog({
-          actorId: admin.sub,
-          actorName: admin.name,
-          actorRole: admin.role,
-          entityName: "users",
-          entityId: updated.id,
-          action: "TOGGLE_STAFF_STATUS",
-          oldData: { is_active: prev.is_active },
-          newData: { is_active: updated.is_active },
-          reason: isActive ? "Akun staf diaktifkan kembali" : "Akun staf dinonaktifkan sementara",
-        });
-
         safeRevalidate("/admin");
         return {
           success: true,
-          message: `Akun staf "${updated.name}" berhasil ${isActive ? "diaktifkan" : "dinonaktifkan"}.`,
+          message: `Akun staf "${txRes.user.name}" berhasil ${isActive ? "diaktifkan" : "dinonaktifkan"}.`,
         };
       } catch (err) {
         invalidateDatabaseCheck();
@@ -2734,45 +2809,51 @@ export async function deleteStaffAction(userId: string): Promise<ActionResult> {
 
     if (await isDatabaseReady()) {
       try {
-        const prev = await withTimeout(
-          prisma.user.findUnique({ where: { id: userId } }),
-          ACTION_TIMEOUT_MS,
-        );
-        if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
+        const txRes = await withTimeout(
+          runDbTransaction(
+            async (tx) => {
+              const prev = await tx.user.findUnique({ where: { id: userId } });
+              if (!prev) return { ok: false as const, error: "Data staf tidak ditemukan." };
 
-        // Soft-delete: Tandai deleted_at dan is_active=false agar riwayat transaksi/audit terjaga
-        const now = new Date();
-        await withTimeout(
-          prisma.user.update({
-            where: { id: userId },
-            data: {
-              is_active: false,
-              deleted_at: now,
+              // Soft-delete: Tandai deleted_at dan is_active=false agar riwayat transaksi/audit terjaga
+              const now = new Date();
+              await tx.user.update({
+                where: { id: userId },
+                data: {
+                  is_active: false,
+                  deleted_at: now,
+                },
+              });
+
+              await recordAuditLogInTx(tx, {
+                actorId: admin.sub,
+                actorName: admin.name,
+                actorRole: admin.role,
+                entityName: "users",
+                entityId: userId,
+                action: "SOFT_DELETE_USER",
+                oldData: { is_active: prev.is_active, deleted_at: null },
+                newData: { is_active: false, deleted_at: now.toISOString() },
+                reason: "Akun pengguna dinonaktifkan permanen menggunakan mekanisme Soft Delete",
+              });
+
+              return { ok: true as const, name: prev.name, now };
             },
-          }),
+            { actor: { userId: admin.sub, role: admin.role } },
+          ),
           ACTION_TIMEOUT_MS,
         );
+
+        if (!txRes.ok) return { success: false, error: txRes.error };
 
         const memRecord = memoryUsers.get(userId);
         if (memRecord) {
           memRecord.is_active = false;
-          memRecord.deleted_at = now;
+          memRecord.deleted_at = txRes.now;
         }
 
-        await recordAuditLog({
-          actorId: admin.sub,
-          actorName: admin.name,
-          actorRole: admin.role,
-          entityName: "users",
-          entityId: userId,
-          action: "SOFT_DELETE_USER",
-          oldData: { is_active: prev.is_active, deleted_at: null },
-          newData: { is_active: false, deleted_at: now.toISOString() },
-          reason: "Akun pengguna dinonaktifkan permanen menggunakan mekanisme Soft Delete",
-        });
-
         safeRevalidate("/admin");
-        return { success: true, message: `Akun staf "${prev.name}" berhasil dihapus (Soft Delete).` };
+        return { success: true, message: `Akun staf "${txRes.name}" berhasil dihapus (Soft Delete).` };
       } catch (err) {
         invalidateDatabaseCheck();
         console.warn("Prisma error deleteStaff, fallback ke in-memory:", err);
