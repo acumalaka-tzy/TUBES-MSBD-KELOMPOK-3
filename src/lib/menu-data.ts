@@ -1352,7 +1352,7 @@ export interface RestaurantInfo {
   address: string;
   /** Nomor WhatsApp format internasional tanpa +, cth: 6281361425142 */
   whatsapp: string;
-  /** Teks jam operasional, cth: "Buka 24 Jam (Setiap Hari)" */
+  /** Teks jam operasional, cth: "Setiap Hari" */
   openingHours: string;
   /** Saklar buka/tutup pemesanan web (restaurant_settings.is_web_ordering_open) */
   isWebOrderingOpen: boolean;
@@ -1363,7 +1363,7 @@ export const sampleRestaurant: RestaurantInfo = {
   name: "Warkop Agam",
   address: "Jalan Berdikari Baru 21, 20155 Padang Bulan, North Sumatra",
   whatsapp: "6281361425142",
-  openingHours: "Buka 24 Jam (Setiap Hari)",
+  openingHours: "Setiap Hari",
   isWebOrderingOpen: true,
 };
 

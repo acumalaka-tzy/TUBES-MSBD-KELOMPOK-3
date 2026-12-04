@@ -26,14 +26,25 @@ export async function getTablesList(context?: {
       const tables = await prisma.table.findMany({
         where: { is_active: true },
         orderBy: { table_number: "asc" },
+        include: {
+          orders: {
+            where: {
+              service_type: "DINE_IN",
+              status: { in: ["PENDING", "CONFIRMED", "PREPARING", "READY"] },
+            },
+            select: { id: true },
+          },
+        },
       });
       if (tables.length > 0) {
         return Promise.all(
           tables.map(async (t) => {
             const num = String(t.table_number).replace(/^0+/, "") || String(t.table_number);
+            const hasActiveOrder = t.orders.length > 0;
+            const effectiveStatus = hasActiveOrder ? "OCCUPIED" : "AVAILABLE";
             let activeSessionId: string | null = null;
             let activeSessionOwned = false;
-            if (t.status === "OCCUPIED") {
+            if (effectiveStatus === "OCCUPIED") {
               const ownership = await checkTableSessionOwnershipForClient({
                 tableId: t.id,
                 tableNumber: t.table_number,
@@ -48,7 +59,7 @@ export async function getTablesList(context?: {
               id: t.id,
               table_number: t.table_number,
               name: `Meja ${num}`,
-              status: t.status,
+              status: effectiveStatus,
               activeSessionId,
               activeSessionOwned,
             };

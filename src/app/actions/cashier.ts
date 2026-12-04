@@ -299,7 +299,7 @@ export async function getCashierDashboardData(): Promise<CashierDashboardPayload
 
     const effectiveStatus: CashierTableInfo["status"] = !t.isActive
       ? "INACTIVE"
-      : t.status === "OCCUPIED" || tableActiveOrders.length > 0
+      : tableActiveOrders.length > 0
         ? "OCCUPIED"
         : "AVAILABLE";
 

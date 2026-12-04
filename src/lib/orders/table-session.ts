@@ -202,7 +202,21 @@ export function syncMemoryTableSessionLifecycle(
   const store = getMemoryStore();
   const table = store.tables.get(tableId);
   const activeSession = getActiveMemoryTableSession(tableId);
-  if (!table || !activeSession) {
+  if (!table) {
+    return { closed: false };
+  }
+  if (!activeSession) {
+    const remaining = [...memoryOrders.values()].filter(
+      (o) =>
+        o.service_type === "DINE_IN" &&
+        o.table?.table_number === table.table_number &&
+        ACTIVE_BILL_STATUSES.includes(o.status as (typeof ACTIVE_BILL_STATUSES)[number])
+    ).length;
+    if (remaining === 0 && table.status === "OCCUPIED") {
+      table.status = "AVAILABLE";
+      table.updated_at = new Date();
+      return { closed: true };
+    }
     return { closed: false };
   }
 
@@ -259,22 +273,20 @@ export async function syncDbTableSessionLifecycle(
   });
 
   if (!activeSession) {
-    // Fallback untuk order tanpa table_session_id
-    if (options?.closeIfAllCompleted) {
-      const remaining = await txOrPrisma.order.count({
-        where: {
-          table_id: tableId,
-          service_type: "DINE_IN",
-          status: { in: [...ACTIVE_BILL_STATUSES] },
-        },
+    // Fallback untuk order tanpa table_session_id: kosongkan meja bila tidak ada order DINE_IN aktif
+    const remaining = await txOrPrisma.order.count({
+      where: {
+        table_id: tableId,
+        service_type: "DINE_IN",
+        status: { in: [...ACTIVE_BILL_STATUSES] },
+      },
+    });
+    if (remaining === 0) {
+      await txOrPrisma.table.update({
+        where: { id: tableId },
+        data: { status: "AVAILABLE" },
       });
-      if (remaining === 0) {
-        await txOrPrisma.table.update({
-          where: { id: tableId },
-          data: { status: "AVAILABLE" },
-        });
-        return { closed: true };
-      }
+      return { closed: true };
     }
     return { closed: false };
   }

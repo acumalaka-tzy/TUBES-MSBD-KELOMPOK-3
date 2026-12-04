@@ -1,8 +1,8 @@
 import { prisma } from "@/lib/prisma";
 
 const CHECK_SUCCESS_TTL_MS = 30_000;
-const CHECK_FAILURE_TTL_MS = 1_500;
-const CHECK_TIMEOUT_MS = 8000;
+const CHECK_FAILURE_TTL_MS = 10_000;
+const CHECK_TIMEOUT_MS = 3500;
 
 const globalForDb = globalThis as unknown as {
   __warkopDbCheck?: { ready: boolean; checkedAt: number; error?: string };
@@ -46,7 +46,16 @@ export async function isDatabaseReady(): Promise<boolean> {
     globalForDb.__warkopDbCheck = { ready: true, checkedAt: Date.now() };
     return true;
   } catch (err) {
-    // Retry sekali sebelum menyimpulkan database down (mengatasi handshake latency cloud)
+    const firstMsg = err instanceof Error ? err.message : String(err);
+    const isUnreachable =
+      firstMsg.includes("Can't reach database server") ||
+      firstMsg.includes("ECONNREFUSED");
+    if (isUnreachable) {
+      const message = firstMsg.split("\n").pop() || firstMsg;
+      globalForDb.__warkopDbCheck = { ready: false, checkedAt: Date.now(), error: message };
+      return false;
+    }
+    // Retry sekali hanya untuk latency transient (bukan connection refused)
     try {
       await withTimeout(ping(), CHECK_TIMEOUT_MS);
       globalForDb.__warkopDbCheck = { ready: true, checkedAt: Date.now() };

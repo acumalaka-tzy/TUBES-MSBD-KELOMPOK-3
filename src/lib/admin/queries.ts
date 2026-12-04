@@ -628,7 +628,7 @@ export async function listAdminTables() {
 
         const effectiveStatus: AdminTable["status"] = !r.is_active
           ? "INACTIVE"
-          : r.status === "OCCUPIED" || r.orders.length > 0
+          : r.orders.length > 0
             ? "OCCUPIED"
             : "AVAILABLE";
 
@@ -674,7 +674,7 @@ export async function listAdminTables() {
 
           const effectiveStatus: AdminTable["status"] = !r.is_active
             ? "INACTIVE"
-            : r.status === "OCCUPIED" || occupiedTableNumbers.has(r.table_number)
+            : occupiedTableNumbers.has(r.table_number)
               ? "OCCUPIED"
               : "AVAILABLE";
 
