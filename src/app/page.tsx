@@ -21,8 +21,10 @@ async function HomeSections() {
   const metrics = [
     {
       label: "Jam Operasional",
-      value: restaurant.openingHours.toLowerCase().includes("24 jam") ? "24 Jam" : "Setiap Hari",
-      sub: restaurant.openingHours,
+      value: "Setiap Hari",
+      sub: restaurant.openingHours.toLowerCase().includes("24 jam")
+        ? "Dine-In & Takeaway"
+        : restaurant.openingHours,
     },
     {
       label: "Sajian Tersedia",

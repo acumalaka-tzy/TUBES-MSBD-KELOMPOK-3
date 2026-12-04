@@ -885,7 +885,6 @@ export async function createOrder(input: CheckoutInput) {
           trackingToken: created.order.tracking_token ?? trackingToken,
           tableSessionToken: created.tableSessionToken,
         });
-        safeRevalidate("/checkout");
         safeRevalidate("/cashier");
 
         return {
@@ -1074,7 +1073,6 @@ export async function createOrder(input: CheckoutInput) {
       trackingToken,
       tableSessionToken: resolvedSessionToken,
     });
-    safeRevalidate("/checkout");
     safeRevalidate("/cashier");
 
     return {

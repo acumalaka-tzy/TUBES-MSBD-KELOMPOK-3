@@ -104,7 +104,7 @@ function NavbarContent() {
             <BrandLogo variant="dark-pill" size="md" priority />
             <span className="hidden border-l border-border pl-2.5 text-[11px] font-semibold leading-tight text-muted-foreground xl:block">
               <span className="block text-foreground font-extrabold">Padang Bulan</span>
-              <span>Buka 24 Jam</span>
+              <span>Medan</span>
             </span>
           </Link>
 
