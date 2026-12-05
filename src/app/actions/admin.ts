@@ -2334,8 +2334,8 @@ export async function deleteTableAction(tableId: string): Promise<ActionResult> 
 
 const CreateStaffSchema = z.object({
   name: z.string().trim().min(2, "Nama staf minimal 2 karakter.").max(100),
-  email: z.string().trim().email("Format email tidak valid.").or(z.literal("")).optional(),
-  phone: z.string().trim().min(8, "Nomor telepon minimal 8 karakter.").max(20),
+  email: z.string().trim().min(1, "Email staf wajib diisi.").email("Format email tidak valid."),
+  phone: z.string().trim().max(20).optional().or(z.literal("")),
   password: z.string().min(6, "Password minimal 6 karakter."),
   role: z.enum(["CASHIER", "ADMIN"]).default("CASHIER"),
 });
@@ -2345,8 +2345,8 @@ export type CreateStaffInput = z.infer<typeof CreateStaffSchema>;
 const UpdateStaffSchema = z.object({
   userId: z.string().trim().min(1, "ID user tidak valid."),
   name: z.string().trim().min(2, "Nama staf minimal 2 karakter.").max(100),
-  email: z.string().trim().email("Format email tidak valid.").or(z.literal("")).optional(),
-  phone: z.string().trim().min(8, "Nomor telepon minimal 8 karakter.").max(20),
+  email: z.string().trim().min(1, "Email staf wajib diisi.").email("Format email tidak valid."),
+  phone: z.string().trim().max(20).optional().or(z.literal("")),
   role: z.enum(["CASHIER", "ADMIN"]).default("CASHIER"),
 });
 
@@ -2368,8 +2368,8 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
     }
 
     const d = parsed.data;
-    const cleanEmail = d.email && d.email.length > 0 ? d.email.toLowerCase() : null;
-    const cleanPhone = d.phone.trim();
+    const cleanEmail = d.email.trim().toLowerCase();
+    const cleanPhone = d.phone && d.phone.trim() && d.phone.trim() !== "-" ? d.phone.trim() : "-";
     const hashedPassword = await hashPassword(d.password);
 
     // Aturan Bisnis & Database: Sistem HANYA boleh memiliki satu akun ADMIN yang aktif
@@ -2388,8 +2388,8 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
               const existing = await tx.user.findFirst({
                 where: {
                   OR: [
-                    ...(cleanEmail ? [{ email: cleanEmail }] : []),
-                    { phone: cleanPhone },
+                    { email: cleanEmail },
+                    ...(cleanPhone !== "-" ? [{ phone: cleanPhone }] : []),
                   ],
                 },
               });
@@ -2397,7 +2397,7 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
                 return {
                   ok: false as const,
                   error:
-                    existing.phone === cleanPhone
+                    cleanPhone !== "-" && existing.phone === cleanPhone
                       ? "Nomor telepon ini sudah digunakan oleh akun lain."
                       : "Email ini sudah digunakan oleh akun lain.",
                 };
@@ -2465,10 +2465,10 @@ export async function createStaffAction(input: CreateStaffInput): Promise<Action
 
     // Memory Store Fallback
     for (const u of memoryUsers.values()) {
-      if (cleanEmail && u.email?.toLowerCase() === cleanEmail) {
+      if (u.email?.toLowerCase() === cleanEmail) {
         return { success: false, error: "Email ini sudah digunakan oleh akun lain." };
       }
-      if (u.phone === cleanPhone) {
+      if (cleanPhone !== "-" && u.phone === cleanPhone) {
         return { success: false, error: "Nomor telepon ini sudah digunakan oleh akun lain." };
       }
     }
@@ -2517,8 +2517,9 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
     }
 
     const d = parsed.data;
-    const cleanEmail = d.email && d.email.length > 0 ? d.email.toLowerCase() : null;
-    const cleanPhone = d.phone.trim();
+    const cleanEmail = d.email.trim().toLowerCase();
+    const cleanPhone =
+      d.phone && d.phone.trim() && d.phone.trim() !== "-" ? d.phone.trim() : undefined;
 
     // Aturan Bisnis & Database: Tidak boleh mengubah user lain menjadi ADMIN jika sudah ada admin aktif
     if (d.role === "ADMIN" && d.userId !== admin.sub) {
@@ -2536,14 +2537,16 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
         );
         if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
 
+        const resolvedPhone = cleanPhone ?? (prev.phone || "-");
+
         // Cek duplikasi email/telepon di user lain
         const dup = await withTimeout(
           prisma.user.findFirst({
             where: {
               id: { not: d.userId },
               OR: [
-                ...(cleanEmail ? [{ email: cleanEmail }] : []),
-                { phone: cleanPhone },
+                { email: cleanEmail },
+                ...(resolvedPhone !== "-" ? [{ phone: resolvedPhone }] : []),
               ],
             },
           }),
@@ -2552,9 +2555,10 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
         if (dup) {
           return {
             success: false,
-            error: dup.phone === cleanPhone
-              ? "Nomor telepon ini sudah digunakan oleh akun lain."
-              : "Email ini sudah digunakan oleh akun lain.",
+            error:
+              resolvedPhone !== "-" && dup.phone === resolvedPhone
+                ? "Nomor telepon ini sudah digunakan oleh akun lain."
+                : "Email ini sudah digunakan oleh akun lain.",
           };
         }
 
@@ -2564,7 +2568,7 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
             data: {
               name: d.name,
               email: cleanEmail,
-              phone: cleanPhone,
+              phone: resolvedPhone,
               role: d.role,
             },
           }),
@@ -2601,21 +2605,23 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
     // Memory Store Fallback
     const prev = memoryUsers.get(d.userId);
     if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
+    const resolvedPhone = cleanPhone ?? (prev.phone || "-");
 
     for (const [id, u] of memoryUsers.entries()) {
       if (id !== d.userId) {
-        if (cleanEmail && u.email?.toLowerCase() === cleanEmail) {
+        if (u.email?.toLowerCase() === cleanEmail) {
           return { success: false, error: "Email ini sudah digunakan oleh akun lain." };
         }
-        if (u.phone === cleanPhone) {
+        if (resolvedPhone !== "-" && u.phone === resolvedPhone) {
           return { success: false, error: "Nomor telepon ini sudah digunakan oleh akun lain." };
         }
       }
     }
 
+    const oldSnapshot = { name: prev.name, email: prev.email, phone: prev.phone, role: prev.role };
     prev.name = d.name;
     prev.email = cleanEmail;
-    prev.phone = cleanPhone;
+    prev.phone = resolvedPhone;
     prev.role = d.role;
 
     await recordAuditLog({
@@ -2625,8 +2631,8 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
       entityName: "users",
       entityId: d.userId,
       action: "UPDATE_STAFF_ACCOUNT",
-      oldData: { name: prev.name, email: prev.email, phone: prev.phone, role: prev.role },
-      newData: { name: d.name, email: cleanEmail, phone: cleanPhone, role: d.role },
+      oldData: oldSnapshot,
+      newData: { name: d.name, email: cleanEmail, phone: resolvedPhone, role: d.role },
     });
 
     safeRevalidate("/admin");

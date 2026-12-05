@@ -40,7 +40,9 @@ export async function verifyUserPassword(password: string, hash: string | null |
  * Mencari user berdasarkan Email atau Nomor Telepon
  */
 export async function findUserByIdentifier(identifier: string): Promise<MockUserRecord | null> {
-  const cleanId = identifier.trim().toLowerCase();
+  const raw = identifier.trim();
+  const cleanId = raw.toLowerCase();
+  const isValidPhoneLookup = raw !== "-" && raw.replace(/\D/g, "").length >= 5;
 
   // 1. Coba cari di MySQL via Prisma
   try {
@@ -51,7 +53,7 @@ export async function findUserByIdentifier(identifier: string): Promise<MockUser
           {
             OR: [
               { email: cleanId },
-              { phone: identifier.trim() },
+              ...(isValidPhoneLookup ? [{ phone: raw }] : []),
             ],
           },
         ],
@@ -79,7 +81,7 @@ export async function findUserByIdentifier(identifier: string): Promise<MockUser
     if (user.deleted_at) continue;
     if (
       user.email?.toLowerCase() === cleanId ||
-      user.phone === identifier.trim()
+      (isValidPhoneLookup && user.phone === raw)
     ) {
       return user;
     }

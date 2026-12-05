@@ -54,7 +54,6 @@ export function AdminStaffTab({
 
   // Form State Tambah Staf
   const [addName, setAddName] = useState("");
-  const [addPhone, setAddPhone] = useState("");
   const [addEmail, setAddEmail] = useState("");
   const [addPassword, setAddPassword] = useState("");
   const [addRole, setAddRole] = useState<"CASHIER" | "ADMIN">("CASHIER");
@@ -63,7 +62,6 @@ export function AdminStaffTab({
 
   // Form State Edit Staf
   const [editName, setEditName] = useState("");
-  const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editRole, setEditRole] = useState<"CASHIER" | "ADMIN">("CASHIER");
   const [submittingEdit, setSubmittingEdit] = useState(false);
@@ -83,8 +81,8 @@ export function AdminStaffTab({
       if (!q) return true;
       return (
         u.name.toLowerCase().includes(q) ||
-        u.phone.toLowerCase().includes(q) ||
-        (u.email && u.email.toLowerCase().includes(q))
+        (u.email && u.email.toLowerCase().includes(q)) ||
+        (u.phone && u.phone !== "-" && u.phone.toLowerCase().includes(q))
       );
     });
   }, [staff, roleFilter, search]);
@@ -102,8 +100,8 @@ export function AdminStaffTab({
       onNotify("error", "Nama lengkap wajib diisi.");
       return;
     }
-    if (!addPhone.trim()) {
-      onNotify("error", "Nomor WhatsApp wajib diisi.");
+    if (!addEmail.trim()) {
+      onNotify("error", "Email staf wajib diisi.");
       return;
     }
     if (addPassword.length < 6) {
@@ -115,8 +113,7 @@ export function AdminStaffTab({
     try {
       const res = await createStaffAction({
         name: addName.trim(),
-        phone: addPhone.trim(),
-        email: addEmail.trim() || undefined,
+        email: addEmail.trim(),
         password: addPassword,
         role: addRole,
       });
@@ -127,7 +124,6 @@ export function AdminStaffTab({
         onNotify("success", res.message || "Akun staf berhasil dibuat.");
         setIsAddOpen(false);
         setAddName("");
-        setAddPhone("");
         setAddEmail("");
         setAddPassword("");
         setAddRole("CASHIER");
@@ -144,7 +140,6 @@ export function AdminStaffTab({
   const openEditModal = (u: AdminStaffUser) => {
     setEditStaff(u);
     setEditName(u.name);
-    setEditPhone(u.phone);
     setEditEmail(u.email || "");
     setEditRole(u.role === "ADMIN" ? "ADMIN" : "CASHIER");
   };
@@ -153,14 +148,17 @@ export function AdminStaffTab({
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editStaff) return;
+    if (!editEmail.trim()) {
+      onNotify("error", "Email staf wajib diisi.");
+      return;
+    }
 
     setSubmittingEdit(true);
     try {
       const res = await updateStaffAction({
         userId: editStaff.id,
         name: editName.trim(),
-        phone: editPhone.trim(),
-        email: editEmail.trim() || undefined,
+        email: editEmail.trim(),
         role: editRole,
       });
 
@@ -311,7 +309,7 @@ export function AdminStaffTab({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama, no HP, atau email..."
+              placeholder="Cari nama atau email staf..."
               className="w-full rounded-lg border border-[#E7E5E3] bg-[#F6F4F2]/50 py-2 pl-9 pr-3 text-sm text-[#272727] placeholder-[#78716c] focus:border-[#F16F62] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
             />
           </div>
@@ -351,7 +349,6 @@ export function AdminStaffTab({
           type="button"
           onClick={() => {
             setAddName("");
-            setAddPhone("");
             setAddEmail("");
             setAddPassword("");
             setAddRole("CASHIER");
@@ -416,10 +413,7 @@ export function AdminStaffTab({
                               )}
                             </div>
                             <p className="text-xs text-[#78716c] mt-0.5">
-                              WA: <span className="font-mono">{u.phone}</span>
-                              {u.email && (
-                                <span className="ml-2 font-mono">• {u.email}</span>
-                              )}
+                              Email: <span className="font-mono">{u.email || "-"}</span>
                             </p>
                           </div>
                         </div>
@@ -533,33 +527,18 @@ export function AdminStaffTab({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#272727] uppercase tracking-wider">
-                  No. WhatsApp / HP <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="tel"
-                  required
-                  value={addPhone}
-                  onChange={(e) => setAddPhone(e.target.value)}
-                  placeholder="08123456789"
-                  className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#272727] uppercase tracking-wider">
-                  Email (Opsional)
-                </label>
-                <input
-                  type="email"
-                  value={addEmail}
-                  onChange={(e) => setAddEmail(e.target.value)}
-                  placeholder="kasir@warkopagam.id"
-                  className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#272727] uppercase tracking-wider">
+                Email Staf <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="email"
+                required
+                value={addEmail}
+                onChange={(e) => setAddEmail(e.target.value)}
+                placeholder="kasir@warkopagam.id"
+                className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
+              />
             </div>
 
             <div>
@@ -640,31 +619,18 @@ export function AdminStaffTab({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#272727] uppercase tracking-wider">
-                  No. WhatsApp / HP <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="tel"
-                  required
-                  value={editPhone}
-                  onChange={(e) => setEditPhone(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#272727] uppercase tracking-wider">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#272727] uppercase tracking-wider">
+                Email Staf <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="email"
+                required
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="kasir@warkopagam.id"
+                className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
+              />
             </div>
 
             <div>
@@ -761,7 +727,7 @@ export function AdminStaffTab({
         <ModalFrame title={`Nonaktifkan Akun: ${deleteStaff.name}`} onClose={() => setDeleteStaff(null)}>
           <div className="space-y-4">
             <p className="text-sm text-[#272727]">
-              Apakah Anda yakin ingin menonaktifkan akun staf <strong>{deleteStaff.name}</strong> ({deleteStaff.phone})?
+              Apakah Anda yakin ingin menonaktifkan akun staf <strong>{deleteStaff.name}</strong> ({deleteStaff.email || "-"})?
             </p>
             <p className="text-xs text-[#78716c] leading-relaxed">
               Setelah dinonaktifkan, staf ini tidak akan dapat masuk ke sistem POS kasir. Riwayat transaksi yang pernah diproses oleh staf ini tetap tersimpan aman di database laporan audit.
