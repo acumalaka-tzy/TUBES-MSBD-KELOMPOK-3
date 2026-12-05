@@ -90,8 +90,9 @@ export function ProductDetail({
   initialEditItem?: ProductDetailInitialEdit;
   initialPresetOptions?: CartOption[];
 }) {
-  const { items, addItem, updateItem, updateQuantity } = useCart();
+  const { items, addItem, updateItem, updateQuantity, getProductCartQuantity } = useCart();
   const existingItems = items.filter((it) => it.productId === product.id);
+  const [stockWarning, setStockWarning] = useState<string | null>(null);
 
   const effectiveEditId = initialCartItemId || initialEditItem?.cartItemId;
 
@@ -187,6 +188,13 @@ export function ProductDetail({
   }
 
   function handleSubmit() {
+    setStockWarning(null);
+    const otherInCart = getProductCartQuantity(product.id, editingCartItemId ?? undefined);
+    if (soldOut || otherInCart + quantity > product.availableQty) {
+      setStockWarning("Stok tidak mencukupi. Jumlah pesanan melebihi stok yang tersedia.");
+      return;
+    }
+
     const formattedOptions = chosen.map((i) => ({
       groupName: i.group,
       optionName: i.name,
@@ -206,7 +214,7 @@ export function ProductDetail({
       onAdded?.(`Pesanan ${product.name} berhasil diperbarui`);
     } else {
       // Tambah sebagai varian baru
-      addItem({
+      const res = addItem({
         productId: product.id,
         name: product.name,
         unitPrice: product.basePrice,
@@ -214,7 +222,11 @@ export function ProductDetail({
         options: formattedOptions,
         itemNotes: note.trim() || undefined,
       });
-      onAdded?.(`${quantity}× ${product.name} varian baru ditambahkan ke keranjang`);
+      if (res.added <= 0) {
+        setStockWarning("Stok tidak mencukupi. Jumlah pesanan melebihi stok yang tersedia.");
+        return;
+      }
+      onAdded?.(`${res.added}× ${product.name} varian baru ditambahkan ke keranjang`);
     }
     onClose();
   }
@@ -320,6 +332,7 @@ export function ProductDetail({
                       <button
                         type="button"
                         onClick={() => {
+                          setStockWarning(null);
                           if (existingItems.length === 1 && cartItem.quantity === 1) {
                             setEditingCartItemId(null);
                             setViewMode("customize");
@@ -336,7 +349,15 @@ export function ProductDetail({
                       </span>
                       <button
                         type="button"
-                        onClick={() => updateQuantity(cartItem.id, 1)}
+                        onClick={() => {
+                          const totalInCart = getProductCartQuantity(product.id);
+                          if (totalInCart + 1 > product.availableQty) {
+                            setStockWarning("Stok tidak mencukupi. Jumlah pesanan melebihi stok yang tersedia.");
+                            return;
+                          }
+                          setStockWarning(null);
+                          updateQuantity(cartItem.id, 1);
+                        }}
                         className="size-7 rounded-full flex items-center justify-center hover:bg-secondary-bg text-primary transition-colors"
                         title="Tambah"
                       >
@@ -346,6 +367,11 @@ export function ProductDetail({
                   </div>
                 ))}
               </div>
+              {stockWarning && (
+                <p role="alert" className="text-xs font-semibold text-error">
+                  {stockWarning}
+                </p>
+              )}
             </div>
 
             {/* Tombol Utama: BUAT VARIAN BARU */}
@@ -421,7 +447,7 @@ export function ProductDetail({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-muted-foreground">{product.categoryName}</span>
-                    <StockBadge status={status} />
+                    {soldOut && <StockBadge status={status} />}
                   </div>
                   <h2 className="mt-1 text-xl font-bold">{product.name}</h2>
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{product.description}</p>
@@ -533,13 +559,21 @@ export function ProductDetail({
 
             {/* Footer Form: Kontrol Kuantitas & Tombol Submit */}
             <div className="border-t border-border bg-white p-3.5 sm:p-4">
+              {stockWarning && (
+                <p role="alert" className="mb-2 text-xs font-semibold text-error">
+                  {stockWarning}
+                </p>
+              )}
               <div className="flex items-center gap-2.5 sm:gap-3">
                 <div className="flex shrink-0 items-center rounded-2xl border border-border bg-secondary-bg p-0.5">
                   <button
                     type="button"
                     aria-label="Kurangi jumlah"
                     disabled={quantity <= 1}
-                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    onClick={() => {
+                      setStockWarning(null);
+                      setQuantity((q) => Math.max(1, q - 1));
+                    }}
                     className="flex size-9 sm:size-10 items-center justify-center rounded-xl text-foreground transition-colors hover:bg-white hover:text-primary disabled:opacity-40"
                   >
                     <Minus className="size-4" aria-hidden />
@@ -550,8 +584,15 @@ export function ProductDetail({
                   <button
                     type="button"
                     aria-label="Tambah jumlah"
-                    disabled={quantity >= product.availableQty}
-                    onClick={() => setQuantity((q) => Math.min(product.availableQty, q + 1))}
+                    onClick={() => {
+                      const otherInCart = getProductCartQuantity(product.id, editingCartItemId ?? undefined);
+                      if (soldOut || otherInCart + quantity + 1 > product.availableQty) {
+                        setStockWarning("Stok tidak mencukupi. Jumlah pesanan melebihi stok yang tersedia.");
+                        return;
+                      }
+                      setStockWarning(null);
+                      setQuantity((q) => q + 1);
+                    }}
                     className="flex size-9 sm:size-10 items-center justify-center rounded-xl text-foreground transition-colors hover:bg-white hover:text-primary disabled:opacity-40"
                   >
                     <Plus className="size-4" aria-hidden />

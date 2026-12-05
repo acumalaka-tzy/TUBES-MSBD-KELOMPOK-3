@@ -78,7 +78,7 @@ export function ProductCard({
             <h3 className="line-clamp-1 sm:line-clamp-2 text-sm sm:text-base font-bold text-foreground group-hover:text-primary transition-colors leading-snug">
               {product.name}
             </h3>
-            {status !== "AVAILABLE" && (
+            {soldOut && (
               <div className="shrink-0">
                 <StockBadge status={status} />
               </div>
@@ -94,15 +94,6 @@ export function ProductCard({
               <span className="block font-mono text-sm sm:text-base font-black text-primary">
                 {formatRupiah(product.basePrice)}
               </span>
-              {!soldOut ? (
-                <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">
-                  Sisa: {product.availableQty} porsi
-                </span>
-              ) : (
-                <span className="mt-0.5 block font-mono text-[10px] text-error font-semibold">
-                  Stok: 0 porsi
-                </span>
-              )}
             </div>
 
             {soldOut ? (

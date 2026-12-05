@@ -36,6 +36,8 @@ function CheckoutContent() {
     removeItem,
     clearCart,
     completeCheckout,
+    getProductCartQuantity,
+    getProductMaxStock,
     subtotal,
     totalAmount,
     itemCount,
@@ -133,6 +135,24 @@ function CheckoutContent() {
     if (prod) {
       setEditingTarget({ product: prod, cartItemId: item.id });
     }
+  };
+
+  const handleUpdateCartQuantity = (id: string, delta: number) => {
+    if (delta > 0) {
+      const target = items.find((i) => i.id === id);
+      if (target) {
+        const prod = catalogProducts.find((p) => p.id === target.productId);
+        const maxStock = getProductMaxStock(target.productId, prod?.availableQty ?? target.maxStock);
+        const totalInCart = getProductCartQuantity(target.productId);
+        if (totalInCart >= maxStock) {
+          setErrorMessage(
+            `Stok "${target.name}" tidak mencukupi. Jumlah pesanan melebihi stok yang tersedia.`,
+          );
+          return;
+        }
+      }
+    }
+    updateQuantity(id, delta);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -357,7 +377,7 @@ function CheckoutContent() {
             errorMessage={errorMessage}
             onClearErrorMessage={() => setErrorMessage(null)}
             isWebOrderingOpen={storeSettings.isWebOrderingOpen}
-            onUpdateQuantity={updateQuantity}
+            onUpdateQuantity={handleUpdateCartQuantity}
             onRemoveItem={removeItem}
             onClearCart={clearCart}
             onEditItem={handleEditItem}
