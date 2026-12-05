@@ -739,7 +739,7 @@ export async function createOrder(input: CheckoutInput) {
               if (stock) {
                 if (stock.available_qty < item.quantity) {
                   throw new Error(
-                    `Stok menu "${item.name}" tidak mencukupi (Tersedia: ${stock.available_qty}, Diminta: ${item.quantity}).`
+                    `Stok menu "${item.name}" tidak mencukupi untuk jumlah yang diminta.`
                   );
                 }
 
@@ -964,7 +964,7 @@ export async function createOrder(input: CheckoutInput) {
       if (st && st.available_qty < item.quantity) {
         return {
           success: false,
-          error: `Stok menu "${item.name}" tidak mencukupi (Tersedia: ${st.available_qty}, Diminta: ${item.quantity}).`,
+          error: `Stok menu "${item.name}" tidak mencukupi untuk jumlah yang diminta.`,
         };
       }
       resolvedItems.push({

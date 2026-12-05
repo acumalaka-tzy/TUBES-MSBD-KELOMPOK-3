@@ -61,7 +61,7 @@ export function HeroShowcase() {
             <span className="text-[11px] font-medium text-muted-foreground">
               {activeTable ? `Meja ${activeTable} • ${item.categoryName}` : item.categoryName}
             </span>
-            <StockBadge status={status} />
+            {soldOut && <StockBadge status={status} />}
           </div>
 
           <div className="mt-1.5 flex items-baseline justify-between gap-3">
