@@ -2521,11 +2521,11 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
     const cleanPhone =
       d.phone && d.phone.trim() && d.phone.trim() !== "-" ? d.phone.trim() : undefined;
 
-    // Aturan Bisnis & Database: Tidak boleh mengubah user lain menjadi ADMIN jika sudah ada admin aktif
+    // Aturan Bisnis & Database: Hanya boleh ada satu akun ADMIN; tidak boleh mengubah user lain menjadi ADMIN atau menurunkan Admin tunggal
     if (d.role === "ADMIN" && d.userId !== admin.sub) {
       return {
         success: false,
-        error: "Aturan Sistem: Hanya diperbolehkan satu akun Administrator aktif. Pengguna lain tidak dapat diubah menjadi ADMIN.",
+        error: "Aturan Sistem: Hanya diperbolehkan satu akun Administrator. Pengguna lain tidak dapat diubah menjadi ADMIN.",
       };
     }
 
@@ -2536,6 +2536,19 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
           ACTION_TIMEOUT_MS,
         );
         if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
+
+        if (d.role === "ADMIN" && prev.role !== "ADMIN") {
+          return {
+            success: false,
+            error: "Aturan Sistem: Hanya diperbolehkan satu akun Administrator. Pengguna lain tidak dapat diubah menjadi ADMIN.",
+          };
+        }
+        if (prev.role === "ADMIN" && d.role !== "ADMIN") {
+          return {
+            success: false,
+            error: "Aturan Sistem: Peran akun Administrator tunggal tidak dapat diubah.",
+          };
+        }
 
         const resolvedPhone = cleanPhone ?? (prev.phone || "-");
 
@@ -2605,6 +2618,18 @@ export async function updateStaffAction(input: UpdateStaffInput): Promise<Action
     // Memory Store Fallback
     const prev = memoryUsers.get(d.userId);
     if (!prev) return { success: false, error: "Data staf tidak ditemukan." };
+    if (d.role === "ADMIN" && prev.role !== "ADMIN") {
+      return {
+        success: false,
+        error: "Aturan Sistem: Hanya diperbolehkan satu akun Administrator. Pengguna lain tidak dapat diubah menjadi ADMIN.",
+      };
+    }
+    if (prev.role === "ADMIN" && d.role !== "ADMIN") {
+      return {
+        success: false,
+        error: "Aturan Sistem: Peran akun Administrator tunggal tidak dapat diubah.",
+      };
+    }
     const resolvedPhone = cleanPhone ?? (prev.phone || "-");
 
     for (const [id, u] of memoryUsers.entries()) {

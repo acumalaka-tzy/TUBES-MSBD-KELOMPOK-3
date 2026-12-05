@@ -2,8 +2,6 @@
 
 import React, { useMemo, useState } from "react";
 import {
-  AlertCircle,
-  CheckCircle2,
   Edit2,
   Eye,
   EyeOff,
@@ -12,8 +10,6 @@ import {
   Search,
   ShieldCheck,
   Trash2,
-  UserCheck,
-  UserX,
   Users,
 } from "lucide-react";
 import {
@@ -22,8 +18,6 @@ import {
   toggleStaffStatusAction,
   resetStaffPasswordAction,
   deleteStaffAction,
-  type CreateStaffInput,
-  type UpdateStaffInput,
 } from "@/app/actions/admin";
 import type { AdminStaffUser } from "@/lib/admin/types";
 import { formatDateTimeId, ModalFrame } from "./admin-ui";
@@ -56,7 +50,7 @@ export function AdminStaffTab({
   const [addName, setAddName] = useState("");
   const [addEmail, setAddEmail] = useState("");
   const [addPassword, setAddPassword] = useState("");
-  const [addRole, setAddRole] = useState<"CASHIER" | "ADMIN">("CASHIER");
+  const [addRole, setAddRole] = useState<"CASHIER">("CASHIER");
   const [showAddPassword, setShowAddPassword] = useState(false);
   const [submittingAdd, setSubmittingAdd] = useState(false);
 
@@ -547,11 +541,10 @@ export function AdminStaffTab({
               </label>
               <select
                 value={addRole}
-                onChange={(e) => setAddRole(e.target.value as any)}
+                onChange={(e) => setAddRole(e.target.value === "CASHIER" ? "CASHIER" : "CASHIER")}
                 className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] bg-white px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
               >
-                <option value="CASHIER">Kasir (Akses Terminal Kasir & Transaksi POS)</option>
-                <option value="ADMIN">Administrator (Akses Penuh Seluruh Pengaturan)</option>
+                <option value="CASHIER">Kasir (Akses Terminal Kasir &amp; Transaksi POS)</option>
               </select>
             </div>
 
@@ -639,11 +632,18 @@ export function AdminStaffTab({
               </label>
               <select
                 value={editRole}
-                onChange={(e) => setEditRole(e.target.value as any)}
-                className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] bg-white px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62]"
+                disabled={editStaff.role === "ADMIN"}
+                onChange={(e) => {
+                  if (editStaff.role === "ADMIN") return;
+                  setEditRole(e.target.value === "CASHIER" ? "CASHIER" : "CASHIER");
+                }}
+                className="mt-1.5 w-full rounded-lg border border-[#E7E5E3] bg-white px-3 py-2 text-sm text-[#272727] focus:border-[#F16F62] focus:outline-none focus:ring-1 focus:ring-[#F16F62] disabled:bg-stone-100 disabled:text-stone-500"
               >
-                <option value="CASHIER">Kasir (Akses Terminal Kasir & Transaksi POS)</option>
-                <option value="ADMIN">Administrator (Akses Penuh Seluruh Pengaturan)</option>
+                {editStaff.role === "ADMIN" ? (
+                  <option value="ADMIN">Administrator (Akun Admin Tunggal)</option>
+                ) : (
+                  <option value="CASHIER">Kasir (Akses Terminal Kasir &amp; Transaksi POS)</option>
+                )}
               </select>
             </div>
 
