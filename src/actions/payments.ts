@@ -2,7 +2,6 @@
 
 import { getMemoryStore, memoryId } from "@/lib/admin/memory-store";
 import { prisma } from "@/lib/prisma";
-import { withDistributedTransaction } from "@/lib/db/distributed";
 import { safeRevalidate, memoryOrders } from "./helpers";
 import { cleanupExpiredOrders } from "./orders";
 import {
@@ -16,6 +15,11 @@ import {
   mapMidtransStatusToInternal,
   type MidtransStatusResponse,
 } from "@/lib/midtrans";
+import {
+  lockOrderForUpdate,
+  lockProductStockForUpdate,
+  runDbTransaction,
+} from "@/lib/db/transaction";
 
 interface CachedSnapSession {
   orderNumber: string;
@@ -356,128 +360,133 @@ export async function applyMidtransPaymentUpdate(
     payload.fraud_status
   );
 
-  // 1. Coba update via Prisma
+  // 1. Coba update via Prisma (Row-Level FOR UPDATE di dalam transaksi agar bebas race condition)
   try {
-    const order = await prisma.order.findUnique({
-      where: { order_number: orderNumber },
-      include: { payment: true, items: true },
-    });
+    const updatedInDb = await runDbTransaction(async (tx) => {
+      const lockedOrder = await lockOrderForUpdate(tx, orderNumber);
+      if (!lockedOrder) return false;
 
-    if (order && order.payment) {
+      const order = await tx.order.findUnique({
+        where: { id: lockedOrder.id },
+        include: { payment: true, items: true },
+      });
+      if (!order || !order.payment) return false;
+
       const amount = payload.gross_amount ? Number(payload.gross_amount) : Number(order.total_amount);
 
-      await withDistributedTransaction(
-        async (tx: any) => {
-        // Update payment
-        await tx.payment.update({
-          where: { id: order.payment!.id },
-          data: {
-            status: paymentStatus,
-            amount_paid: paymentStatus === "PAID" ? amount : order.payment!.amount_paid,
-            paid_at: paymentStatus === "PAID" ? new Date() : order.payment!.paid_at,
-            method:
-              payload.payment_type?.toUpperCase().includes("VA") ||
-              payload.payment_type?.toUpperCase().includes("VIRTUAL")
-                ? "VIRTUAL_ACCOUNT"
-                : "QRIS",
+      // Update payment
+      await tx.payment.update({
+        where: { id: order.payment.id },
+        data: {
+          status: paymentStatus,
+          amount_paid: paymentStatus === "PAID" ? amount : order.payment.amount_paid,
+          paid_at: paymentStatus === "PAID" ? new Date() : order.payment.paid_at,
+          method:
+            payload.payment_type?.toUpperCase().includes("VA") ||
+            payload.payment_type?.toUpperCase().includes("VIRTUAL")
+              ? "VIRTUAL_ACCOUNT"
+              : "QRIS",
+        },
+      });
+
+      // Catat Payment Transaction jika ada
+      if (payload.transaction_id) {
+        await tx.paymentTransaction.upsert({
+          where: { gateway_transaction_id: payload.transaction_id },
+          create: {
+            payment_id: order.payment.id,
+            gateway_provider: "MIDTRANS",
+            gateway_order_id: gatewayOrderId,
+            gateway_transaction_id: payload.transaction_id,
+            payment_type: payload.payment_type || "MIDTRANS",
+            transaction_status: payload.transaction_status,
+            gross_amount: amount,
+            signature_verified: payload.signature_verified ?? false,
+            raw_payload: (payload.raw_payload as object) ?? undefined,
+          },
+          update: {
+            transaction_status: payload.transaction_status,
+            signature_verified: payload.signature_verified ?? false,
+            raw_payload: (payload.raw_payload as object) ?? undefined,
           },
         });
+      }
 
-        // Catat Payment Transaction jika ada
-        if (payload.transaction_id) {
-          await tx.paymentTransaction.upsert({
-            where: { gateway_transaction_id: payload.transaction_id },
-            create: {
-              payment_id: order.payment!.id,
-              gateway_provider: "MIDTRANS",
-              gateway_order_id: gatewayOrderId,
-              gateway_transaction_id: payload.transaction_id,
-              payment_type: payload.payment_type || "MIDTRANS",
-              transaction_status: payload.transaction_status,
-              gross_amount: amount,
-              signature_verified: payload.signature_verified ?? false,
-              raw_payload: (payload.raw_payload as object) ?? undefined,
-            },
-            update: {
-              transaction_status: payload.transaction_status,
-              signature_verified: payload.signature_verified ?? false,
-              raw_payload: (payload.raw_payload as object) ?? undefined,
-            },
-          });
-        }
+      // Update status order hanya jika belum berlanjut ke tahap dapur / selesai
+      if (order.status === "PENDING") {
+        await tx.order.update({
+          where: { id: order.id },
+          data: { status: orderStatus },
+        });
+      }
 
-        // Update status order hanya jika belum berlanjut ke tahap dapur / selesai
-        if (order.status === "PENDING") {
-          await tx.order.update({
-            where: { id: order.id },
-            data: { status: orderStatus },
-          });
-        }
-
-        // Update stok
-        if (paymentStatus === "PAID" && order.payment!.status !== "PAID") {
-          for (const item of order.items) {
-            const stock = await tx.productStock.findUnique({
+      // Update stok secara pesimistik (FOR UPDATE) agar tidak double-deduct/double-release
+      if (paymentStatus === "PAID" && order.payment.status !== "PAID") {
+        for (const item of order.items) {
+          const stock = await lockProductStockForUpdate(tx, item.product_id);
+          if (stock) {
+            const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
+            await tx.productStock.update({
               where: { product_id: item.product_id },
+              data: { reserved_qty: resAfter },
             });
-            if (stock) {
-              const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
-              await tx.productStock.update({
-                where: { product_id: item.product_id },
-                data: { reserved_qty: resAfter },
-              });
-              await tx.stockMovement.create({
-                data: {
-                  product_id: item.product_id,
-                  order_id: order.id,
-                  movement_type: "SALE_DEDUCTION",
-                  qty_change: 0,
-                  available_before: stock.available_qty,
-                  available_after: stock.available_qty,
-                  reserved_before: stock.reserved_qty,
-                  reserved_after: resAfter,
-                  reason: `Midtrans Settlement Order ${orderNumber}`,
-                },
-              });
-            }
-          }
-        } else if (orderStatus === "CANCELLED" && order.status !== "CANCELLED") {
-          for (const item of order.items) {
-            const stock = await tx.productStock.findUnique({
-              where: { product_id: item.product_id },
+            await tx.stockMovement.create({
+              data: {
+                product_id: item.product_id,
+                order_id: order.id,
+                movement_type: "SALE_DEDUCTION",
+                qty_change: 0,
+                available_before: stock.available_qty,
+                available_after: stock.available_qty,
+                reserved_before: stock.reserved_qty,
+                reserved_after: resAfter,
+                reason: `Midtrans Settlement Order ${orderNumber}`,
+              },
             });
-            if (stock) {
-              const availAfter = stock.available_qty + item.quantity;
-              const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
-              await tx.productStock.update({
-                where: { product_id: item.product_id },
-                data: { available_qty: availAfter, reserved_qty: resAfter },
-              });
-              await tx.product.update({
-                where: { id: item.product_id },
-                data: { is_available: availAfter > 0 },
-              });
-              await tx.stockMovement.create({
-                data: {
-                  product_id: item.product_id,
-                  order_id: order.id,
-                  movement_type: "RELEASE_RESERVE",
-                  qty_change: item.quantity,
-                  available_before: stock.available_qty,
-                  available_after: availAfter,
-                  reserved_before: stock.reserved_qty,
-                  reserved_after: resAfter,
-                  reason: `Midtrans Expired/Cancelled Order ${orderNumber}`,
-                },
-              });
-            }
-          }
-          if (order.table_id) {
-            await syncDbTableSessionLifecycle(tx, order.table_id);
           }
         }
-      }, { maxWait: 10000, timeout: 20000 });
+      } else if (
+        orderStatus === "CANCELLED" &&
+        order.status !== "CANCELLED" &&
+        order.payment.status !== "PAID"
+      ) {
+        for (const item of order.items) {
+          const stock = await lockProductStockForUpdate(tx, item.product_id);
+          if (stock) {
+            const availAfter = stock.available_qty + item.quantity;
+            const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
+            await tx.productStock.update({
+              where: { product_id: item.product_id },
+              data: { available_qty: availAfter, reserved_qty: resAfter },
+            });
+            await tx.product.update({
+              where: { id: item.product_id },
+              data: { is_available: availAfter > 0 },
+            });
+            await tx.stockMovement.create({
+              data: {
+                product_id: item.product_id,
+                order_id: order.id,
+                movement_type: "RELEASE_RESERVE",
+                qty_change: item.quantity,
+                available_before: stock.available_qty,
+                available_after: availAfter,
+                reserved_before: stock.reserved_qty,
+                reserved_after: resAfter,
+                reason: `Midtrans Expired/Cancelled Order ${orderNumber}`,
+              },
+            });
+          }
+        }
+        if (order.table_id) {
+          await syncDbTableSessionLifecycle(tx, order.table_id);
+        }
+      }
 
+      return true;
+    }, { actor: { userId: null, role: "SYSTEM" } });
+
+    if (updatedInDb) {
       safeRevalidate(`/orders/${orderNumber}`);
       safeRevalidate("/checkout");
       safeRevalidate("/cashier");
@@ -633,66 +642,72 @@ export async function checkMidtransStatusAction(orderNumber: string) {
 export async function simulatePaymentSuccess(orderNumber: string) {
   await cleanupExpiredOrders().catch(() => {});
   try {
-    const order = await prisma.order.findUnique({
-      where: { order_number: orderNumber },
-      include: { payment: true, items: true },
-    });
+    const simResult = await runDbTransaction(async (tx) => {
+      const lockedOrder = await lockOrderForUpdate(tx, orderNumber);
+      if (!lockedOrder) return { found: false as const };
 
-    if (order && order.payment) {
+      const order = await tx.order.findUnique({
+        where: { id: lockedOrder.id },
+        include: { payment: true, items: true },
+      });
+      if (!order || !order.payment) return { found: false as const };
+
       if (order.status === "CANCELLED" || (order.expires_at && new Date(order.expires_at) < new Date())) {
         return {
-          success: false,
+          found: true as const,
           error: "Pesanan sudah kedaluwarsa atau dibatalkan dan tidak dapat dibayar.",
         };
       }
-      await withDistributedTransaction(
-        async (tx: any) => {
-        // Update payment to PAID
-        await tx.payment.update({
-          where: { id: order.payment!.id },
-          data: {
-            status: "PAID",
-            amount_paid: order.total_amount,
-            paid_at: new Date(),
-          },
-        });
+      if (order.payment.status === "PAID") {
+        return { found: true as const };
+      }
 
-        // Update order status to CONFIRMED
-        await tx.order.update({
-          where: { id: order.id },
-          data: { status: "CONFIRMED" },
-        });
+      await tx.payment.update({
+        where: { id: order.payment.id },
+        data: {
+          status: "PAID",
+          amount_paid: order.total_amount,
+          paid_at: new Date(),
+        },
+      });
 
-        // Commit stock reservation
-        for (const item of order.items) {
-          const stock = await tx.productStock.findUnique({
+      await tx.order.update({
+        where: { id: order.id },
+        data: { status: "CONFIRMED" },
+      });
+
+      for (const item of order.items) {
+        const stock = await lockProductStockForUpdate(tx, item.product_id);
+        if (stock) {
+          await tx.productStock.update({
             where: { product_id: item.product_id },
+            data: {
+              reserved_qty: Math.max(0, stock.reserved_qty - item.quantity),
+            },
           });
-          if (stock) {
-            await tx.productStock.update({
-              where: { product_id: item.product_id },
-              data: {
-                reserved_qty: Math.max(0, stock.reserved_qty - item.quantity),
-              },
-            });
 
-            await tx.stockMovement.create({
-              data: {
-                product_id: item.product_id,
-                order_id: order.id,
-                movement_type: "SALE_DEDUCTION",
-                qty_change: 0,
-                available_before: stock.available_qty,
-                available_after: stock.available_qty,
-                reserved_before: stock.reserved_qty,
-                reserved_after: Math.max(0, stock.reserved_qty - item.quantity),
-                reason: "Konfirmasi pembayaran lunas (PAID)",
-              },
-            });
-          }
+          await tx.stockMovement.create({
+            data: {
+              product_id: item.product_id,
+              order_id: order.id,
+              movement_type: "SALE_DEDUCTION",
+              qty_change: 0,
+              available_before: stock.available_qty,
+              available_after: stock.available_qty,
+              reserved_before: stock.reserved_qty,
+              reserved_after: Math.max(0, stock.reserved_qty - item.quantity),
+              reason: "Konfirmasi pembayaran lunas (PAID)",
+            },
+          });
         }
-      }, { maxWait: 10000, timeout: 20000 });
+      }
+      return { found: true as const };
+    });
 
+    if (simResult.found) {
+      if (simResult.error) {
+        return { success: false, error: simResult.error };
+      }
       safeRevalidate(`/orders/${orderNumber}`);
       return { success: true };
     }
@@ -757,20 +772,19 @@ export async function simulatePaymentSuccess(orderNumber: string) {
 // Simulasi Pergantian Status Dapur / Kasir
 export async function simulateStatusUpdate(orderNumber: string, nextStatus: string) {
   try {
-    const order = await prisma.order.findUnique({
-      where: { order_number: orderNumber },
-    });
-
-    if (order) {
-      await withDistributedTransaction(async (tx) => {
-        await tx.order.update({
-          where: { id: order.id },
-          data: { status: nextStatus },
-        });
-        if (nextStatus === "CANCELLED" && order.table_id) {
-          await syncDbTableSessionLifecycle(tx, order.table_id);
-        }
+    const updated = await runDbTransaction(async (tx) => {
+      const lockedOrder = await lockOrderForUpdate(tx, orderNumber);
+      if (!lockedOrder) return false;
+      await tx.order.update({
+        where: { id: lockedOrder.id },
+        data: { status: nextStatus },
       });
+      if (nextStatus === "CANCELLED" && lockedOrder.table_id) {
+        await syncDbTableSessionLifecycle(tx, lockedOrder.table_id);
+      }
+      return true;
+    });
+    if (updated) {
       safeRevalidate(`/orders/${orderNumber}`);
       return { success: true };
     }

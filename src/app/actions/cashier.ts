@@ -2,7 +2,6 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { withDistributedTransaction } from "@/lib/db/distributed";
 import { requireRole } from "@/lib/auth/session";
 import type { AuthTokenPayload } from "@/lib/auth/jwt";
 import { getUserById } from "@/lib/auth/user-service";
@@ -27,6 +26,13 @@ import {
   syncMemoryTableSessionLifecycle,
 } from "@/lib/orders/table-session";
 import type { OrderDetailData } from "@/actions/types";
+import {
+  lockOrderForUpdate,
+  lockProductStockForUpdate,
+  lockTableForUpdate,
+  recordAuditLogInTx,
+  runDbTransaction,
+} from "@/lib/db/transaction";
 import type {
   CashierDashboardPayload,
   CashierMetrics,
@@ -296,7 +302,7 @@ export async function getCashierDashboardData(): Promise<CashierDashboardPayload
 
     const effectiveStatus: CashierTableInfo["status"] = !t.isActive
       ? "INACTIVE"
-      : t.status === "OCCUPIED" || tableActiveOrders.length > 0
+      : tableActiveOrders.length > 0
         ? "OCCUPIED"
         : "AVAILABLE";
 
@@ -383,31 +389,42 @@ export async function confirmCashPaymentAction(input: {
 
     if (await isDatabaseReady()) {
       try {
-        const order = await withTimeout(
-          prisma.order.findUnique({
-            where: { order_number: orderNumber },
-            include: { payment: true, items: true },
-          }),
-          ACTION_TIMEOUT_MS,
-        );
+        const txRes = await runDbTransaction(
+          async (tx) => {
+            const lockedOrder = await lockOrderForUpdate(tx, orderNumber);
+            if (!lockedOrder) return { found: false as const };
 
-        if (order && order.payment) {
-          const totalDue = Number(order.total_amount);
-          if (amountPaid < totalDue) {
-            return {
-              success: false,
-              error: `Nominal uang diterima kurang dari total tagihan (Kurang Rp ${(totalDue - amountPaid).toLocaleString("id-ID")}).`,
-            };
-          }
-          const changeAmount = amountPaid - totalDue;
-          const dbCashierUser = await prisma.user.findUnique({
-            where: { id: staff.sub },
-            select: { id: true },
-          });
+            const order = await tx.order.findUnique({
+              where: { id: lockedOrder.id },
+              include: { payment: true, items: true },
+            });
+            if (!order || !order.payment) return { found: false as const };
 
-          await withDistributedTransaction(async (tx) => {
+            if (order.payment.status === "PAID") {
+              return {
+                found: true as const,
+                alreadyPaid: true as const,
+                changeAmount: Number(order.payment.change_amount || 0),
+              };
+            }
+
+            const totalDue = Number(order.total_amount);
+            if (amountPaid < totalDue) {
+              return {
+                found: true as const,
+                underpaid: true as const,
+                error: `Nominal uang diterima kurang dari total tagihan (Kurang Rp ${(totalDue - amountPaid).toLocaleString("id-ID")}).`,
+              };
+            }
+
+            const changeAmount = amountPaid - totalDue;
+            const dbCashierUser = await tx.user.findUnique({
+              where: { id: staff.sub },
+              select: { id: true },
+            });
+
             await tx.payment.update({
-              where: { id: order.payment!.id },
+              where: { id: order.payment.id },
               data: {
                 status: "PAID",
                 method: "CASH",
@@ -425,9 +442,7 @@ export async function confirmCashPaymentAction(input: {
             });
 
             for (const item of order.items) {
-              const stock = await tx.productStock.findUnique({
-                where: { product_id: item.product_id },
-              });
+              const stock = await lockProductStockForUpdate(tx, item.product_id);
               if (stock) {
                 const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
                 await tx.productStock.update({
@@ -450,26 +465,37 @@ export async function confirmCashPaymentAction(input: {
                 });
               }
             }
-          });
 
-          await recordAuditLog({
-            actorId: staff.sub,
-            actorName: staff.name,
-            actorRole: staff.role,
-            entityName: "payments",
-            entityId: order.payment.id,
-            action: "CONFIRM_CASH_PAYMENT",
-            oldData: { status: order.payment.status, amount_paid: Number(order.payment.amount_paid) },
-            newData: { status: "PAID", amount_paid: amountPaid, change_amount: changeAmount },
-            reason: `Pembayaran tunai pesanan ${orderNumber} diterima oleh ${staff.name}`,
-          });
+            await recordAuditLogInTx(tx, {
+              actorId: staff.sub,
+              actorName: staff.name,
+              actorRole: staff.role,
+              entityName: "payments",
+              entityId: order.payment.id,
+              action: "CONFIRM_CASH_PAYMENT",
+              oldData: { status: order.payment.status, amount_paid: Number(order.payment.amount_paid) },
+              newData: { status: "PAID", amount_paid: amountPaid, change_amount: changeAmount },
+              reason: `Pembayaran tunai pesanan ${orderNumber} diterima oleh ${staff.name}`,
+            });
 
+            return { found: true as const, changeAmount };
+          },
+          { actor: { userId: staff.sub, role: staff.role } },
+        );
+
+        if (txRes.found) {
+          if ("underpaid" in txRes && txRes.underpaid) {
+            return { success: false, error: txRes.error };
+          }
           safeRevalidateAll();
           safeRevalidateOrder(orderNumber);
           return {
             success: true,
-            changeAmount,
-            message: `Pembayaran tunai ${orderNumber} lunas. Kembalian: Rp ${changeAmount.toLocaleString("id-ID")}.`,
+            changeAmount: txRes.changeAmount,
+            message:
+              "alreadyPaid" in txRes && txRes.alreadyPaid
+                ? `Pembayaran pesanan ${orderNumber} sudah berstatus lunas.`
+                : `Pembayaran tunai ${orderNumber} lunas. Kembalian: Rp ${txRes.changeAmount.toLocaleString("id-ID")}.`,
           };
         }
       } catch (dbErr) {
@@ -610,22 +636,23 @@ export async function updateOrderStatusCashierAction(input: {
 
     if (await isDatabaseReady()) {
       try {
-        const order = await withTimeout(
-          prisma.order.findUnique({
-            where: { order_number: orderNumber },
-            include: { payment: true, items: true, table: true },
-          }),
-          ACTION_TIMEOUT_MS,
-        );
+        const updated = await runDbTransaction(
+          async (tx) => {
+            const lockedOrder = await lockOrderForUpdate(tx, orderNumber);
+            if (!lockedOrder) return false;
 
-        if (order) {
-          const prevStatus = order.status;
-          const dbActor = await prisma.user.findUnique({
-            where: { id: staff.sub },
-            select: { id: true },
-          });
+            const order = await tx.order.findUnique({
+              where: { id: lockedOrder.id },
+              include: { payment: true, items: true, table: true },
+            });
+            if (!order) return false;
 
-          await withDistributedTransaction(async (tx) => {
+            const prevStatus = order.status;
+            const dbActor = await tx.user.findUnique({
+              where: { id: staff.sub },
+              select: { id: true },
+            });
+
             // Jika dibatalkan dan belum dibayar, kembalikan stok reservasi (RELEASE_RESERVE)
             if (
               nextStatus === "CANCELLED" &&
@@ -633,9 +660,7 @@ export async function updateOrderStatusCashierAction(input: {
               order.payment?.status !== "PAID"
             ) {
               for (const item of order.items) {
-                const stock = await tx.productStock.findUnique({
-                  where: { product_id: item.product_id },
-                });
+                const stock = await lockProductStockForUpdate(tx, item.product_id);
                 if (stock) {
                   const availAfter = stock.available_qty + item.quantity;
                   const resAfter = Math.max(0, stock.reserved_qty - item.quantity);
@@ -682,20 +707,25 @@ export async function updateOrderStatusCashierAction(input: {
                 closeIfAllCompleted: Boolean(input.releaseTable && nextStatus === "COMPLETED"),
               });
             }
-          });
 
-          await recordAuditLog({
-            actorId: staff.sub,
-            actorName: staff.name,
-            actorRole: staff.role,
-            entityName: "orders",
-            entityId: order.id,
-            action: `UPDATE_ORDER_STATUS_${nextStatus}`,
-            oldData: { order_number: orderNumber, status: prevStatus },
-            newData: { order_number: orderNumber, status: nextStatus, ...(cancelReason ? { reason: cancelReason } : {}) },
-            reason: cancelReason || undefined,
-          });
+            await recordAuditLogInTx(tx, {
+              actorId: staff.sub,
+              actorName: staff.name,
+              actorRole: staff.role,
+              entityName: "orders",
+              entityId: order.id,
+              action: `UPDATE_ORDER_STATUS_${nextStatus}`,
+              oldData: { order_number: orderNumber, status: prevStatus },
+              newData: { order_number: orderNumber, status: nextStatus, ...(cancelReason ? { reason: cancelReason } : {}) },
+              reason: cancelReason || undefined,
+            });
 
+            return true;
+          },
+          { actor: { userId: staff.sub, role: staff.role } },
+        );
+
+        if (updated) {
           safeRevalidateAll();
           safeRevalidateOrder(orderNumber);
           return {
@@ -880,142 +910,161 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
           select: { id: true },
         });
 
-        const createdOrder = await withDistributedTransaction(async (tx) => {
-          let resolvedSessionId: string | null = null;
-          if (selectedTable) {
-            const activeSess = await tx.tableSession.findFirst({
-              where: { table_id: selectedTable.id, status: "ACTIVE" },
-              orderBy: { opened_at: "desc" },
-            });
-            if (activeSess) {
-              resolvedSessionId = activeSess.id;
-            } else {
-              const newSess = await tx.tableSession.create({
-                data: {
-                  table_id: selectedTable.id,
-                  session_token: generateTableSessionToken(selectedTable.table_number),
-                  owner_phone: customerPhone !== "-" ? customerPhone : null,
-                  owner_name: customerName,
-                  status: "ACTIVE",
-                },
+        const createdOrder = await runDbTransaction(
+          async (tx) => {
+            let resolvedSessionId: string | null = null;
+            if (selectedTable) {
+              await lockTableForUpdate(tx, selectedTable.id);
+              const activeSess = await tx.tableSession.findFirst({
+                where: { table_id: selectedTable.id, status: "ACTIVE" },
+                orderBy: { opened_at: "desc" },
               });
-              resolvedSessionId = newSess.id;
-            }
-          }
-
-          for (const item of input.items) {
-            const stock = await tx.productStock.findUnique({
-              where: { product_id: item.productId },
-            });
-            if (stock) {
-              if (stock.available_qty < item.quantity) {
-                throw new Error(
-                  `Stok menu "${item.name}" tidak mencukupi (Tersedia: ${stock.available_qty}, Diminta: ${item.quantity}).`,
-                );
+              if (activeSess) {
+                resolvedSessionId = activeSess.id;
+              } else {
+                const newSess = await tx.tableSession.create({
+                  data: {
+                    table_id: selectedTable.id,
+                    session_token: generateTableSessionToken(selectedTable.table_number),
+                    owner_phone: customerPhone !== "-" ? customerPhone : null,
+                    owner_name: customerName,
+                    status: "ACTIVE",
+                  },
+                });
+                resolvedSessionId = newSess.id;
               }
-              const availAfter = stock.available_qty - item.quantity;
-              const resAfter = isCashImmediate
-                ? stock.reserved_qty
-                : stock.reserved_qty + item.quantity;
-
-              await tx.productStock.update({
-                where: { product_id: item.productId },
-                data: {
-                  available_qty: availAfter,
-                  reserved_qty: resAfter,
-                },
-              });
-
-              await tx.product.update({
-                where: { id: item.productId },
-                data: { is_available: availAfter > 0 },
-              });
-
-              await tx.stockMovement.create({
-                data: {
-                  product_id: item.productId,
-                  actor_id: dbActor?.id ?? null,
-                  movement_type: isCashImmediate ? "SALE_DEDUCTION" : "RESERVE",
-                  qty_change: -item.quantity,
-                  available_before: stock.available_qty,
-                  available_after: availAfter,
-                  reserved_before: stock.reserved_qty,
-                  reserved_after: resAfter,
-                  reason: `Pesanan POS Kasir ${orderNumber}`,
-                },
-              });
             }
-          }
 
-          const order = await tx.order.create({
-            data: {
-              order_number: orderNumber,
-              table_id: selectedTable?.id ?? null,
-              table_session_id: resolvedSessionId,
-              customer_name: customerName,
-              customer_phone: customerPhone,
-              tracking_token: trackingToken,
-              source: "POS",
-              service_type: serviceType,
-              status: initialOrderStatus,
-              subtotal,
-              tax_amount: taxAmount,
-              total_amount: totalAmount,
-              notes: input.notes?.trim() || null,
-              expires_at: isCashImmediate ? null : new Date(Date.now() + 15 * 60 * 1000),
-            },
-          });
+            for (const item of input.items) {
+              const stock = await lockProductStockForUpdate(tx, item.productId);
+              if (stock) {
+                if (stock.available_qty < item.quantity) {
+                  throw new Error(
+                    `Stok menu "${item.name}" tidak mencukupi (Tersedia: ${stock.available_qty}, Diminta: ${item.quantity}).`,
+                  );
+                }
+                const availAfter = stock.available_qty - item.quantity;
+                const resAfter = isCashImmediate
+                  ? stock.reserved_qty
+                  : stock.reserved_qty + item.quantity;
 
-          for (const item of input.items) {
-            const optSum = item.options.reduce((s, o) => s + (Number(o.priceAdjustment) || 0), 0);
-            const itemSubtotal = (item.unitPrice + optSum) * item.quantity;
+                await tx.productStock.update({
+                  where: { product_id: item.productId },
+                  data: {
+                    available_qty: availAfter,
+                    reserved_qty: resAfter,
+                  },
+                });
 
-            const orderItem = await tx.orderItem.create({
+                await tx.product.update({
+                  where: { id: item.productId },
+                  data: { is_available: availAfter > 0 },
+                });
+
+                await tx.stockMovement.create({
+                  data: {
+                    product_id: item.productId,
+                    actor_id: dbActor?.id ?? null,
+                    movement_type: isCashImmediate ? "SALE_DEDUCTION" : "RESERVE",
+                    qty_change: -item.quantity,
+                    available_before: stock.available_qty,
+                    available_after: availAfter,
+                    reserved_before: stock.reserved_qty,
+                    reserved_after: resAfter,
+                    reason: `Pesanan POS Kasir ${orderNumber}`,
+                  },
+                });
+              }
+            }
+
+            const order = await tx.order.create({
               data: {
-                order_id: order.id,
-                product_id: item.productId,
-                product_name_snapshot: item.name,
-                unit_price_snapshot: item.unitPrice,
-                quantity: item.quantity,
-                subtotal: itemSubtotal,
-                item_notes: item.itemNotes?.trim() || null,
+                order_number: orderNumber,
+                table_id: selectedTable?.id ?? null,
+                table_session_id: resolvedSessionId,
+                customer_name: customerName,
+                customer_phone: customerPhone,
+                tracking_token: trackingToken,
+                source: "POS",
+                service_type: serviceType,
+                status: initialOrderStatus,
+                subtotal,
+                tax_amount: taxAmount,
+                total_amount: totalAmount,
+                notes: input.notes?.trim() || null,
+                expires_at: isCashImmediate ? null : new Date(Date.now() + 15 * 60 * 1000),
               },
             });
 
-            for (const opt of item.options) {
-              await tx.orderItemOption.create({
+            for (const item of input.items) {
+              const optSum = item.options.reduce((s, o) => s + (Number(o.priceAdjustment) || 0), 0);
+              const itemSubtotal = (item.unitPrice + optSum) * item.quantity;
+
+              const orderItem = await tx.orderItem.create({
                 data: {
-                  order_item_id: orderItem.id,
-                  option_group_name_snapshot: opt.groupName,
-                  option_name_snapshot: opt.optionName,
-                  price_adjustment_snapshot: opt.priceAdjustment,
+                  order_id: order.id,
+                  product_id: item.productId,
+                  product_name_snapshot: item.name,
+                  unit_price_snapshot: item.unitPrice,
+                  quantity: item.quantity,
+                  subtotal: itemSubtotal,
+                  item_notes: item.itemNotes?.trim() || null,
                 },
               });
+
+              for (const opt of item.options) {
+                await tx.orderItemOption.create({
+                  data: {
+                    order_item_id: orderItem.id,
+                    option_group_name_snapshot: opt.groupName,
+                    option_name_snapshot: opt.optionName,
+                    price_adjustment_snapshot: opt.priceAdjustment,
+                  },
+                });
+              }
             }
-          }
 
-          await tx.payment.create({
-            data: {
-              order_id: order.id,
-              cashier_id: dbActor?.id ?? null,
-              method: input.paymentMethod === "CASH" ? "CASH" : "QRIS",
-              status: initialPaymentStatus,
-              amount_due: totalAmount,
-              amount_paid: amountPaid,
-              change_amount: changeAmount,
-              paid_at: isCashImmediate ? now : null,
-            },
-          });
-
-          if (selectedTable) {
-            await tx.table.update({
-              where: { id: selectedTable.id },
-              data: { status: "OCCUPIED" },
+            await tx.payment.create({
+              data: {
+                order_id: order.id,
+                cashier_id: dbActor?.id ?? null,
+                method: input.paymentMethod === "CASH" ? "CASH" : "QRIS",
+                status: initialPaymentStatus,
+                amount_due: totalAmount,
+                amount_paid: amountPaid,
+                change_amount: changeAmount,
+                paid_at: isCashImmediate ? now : null,
+              },
             });
-          }
 
-          return order;
-        });
+            if (selectedTable) {
+              await tx.table.update({
+                where: { id: selectedTable.id },
+                data: { status: "OCCUPIED" },
+              });
+            }
+
+            await recordAuditLogInTx(tx, {
+              actorId: staff.sub,
+              actorName: staff.name,
+              actorRole: staff.role,
+              entityName: "orders",
+              entityId: order.id,
+              action: "CREATE_POS_ORDER",
+              oldData: null,
+              newData: {
+                order_number: orderNumber,
+                service_type: serviceType,
+                table_number: tableNumber ?? null,
+                total_amount: totalAmount,
+                payment_status: initialPaymentStatus,
+              },
+            });
+
+            return order;
+          },
+          { actor: { userId: staff.sub, role: staff.role } },
+        );
 
         const cashierOrder: CashierOrder = {
           id: createdOrder.id,
@@ -1058,23 +1107,6 @@ export async function createPosOrderAction(input: PosCreateOrderInput): Promise<
             cashierName: staff.name,
           },
         };
-
-        await recordAuditLog({
-          actorId: staff.sub,
-          actorName: staff.name,
-          actorRole: staff.role,
-          entityName: "orders",
-          entityId: createdOrder.id,
-          action: "CREATE_POS_ORDER",
-          oldData: null,
-          newData: {
-            order_number: orderNumber,
-            service_type: serviceType,
-            table_number: tableNumber ?? null,
-            total_amount: totalAmount,
-            payment_status: initialPaymentStatus,
-          },
-        });
 
         safeRevalidateAll();
         return {
@@ -1280,30 +1312,38 @@ export async function setTableStatusCashierAction(input: {
             completedOrderNumbers = activeOrders.map((o) => o.order_number);
 
             try {
-              // Panggil Stored Procedure sp_complete_and_clear_table di MySQL
+              // Panggil Stored Procedure sp_complete_and_clear_table(p_table_number, p_actor_id)
               await prisma.$executeRawUnsafe(
                 `CALL sp_complete_and_clear_table(?, ?)`,
-                tbl.id,
+                tbl.table_number,
                 staff.sub
               );
+              await prisma.tableSession.updateMany({
+                where: { table_id: tbl.id, status: "ACTIVE" },
+                data: { status: "CLOSED", closed_at: new Date() },
+              });
             } catch (spErr) {
               // Fallback ORM transaction bila SP tidak tersedia
-              await withDistributedTransaction(async (tx) => {
-                if (activeOrders.length > 0) {
-                  await tx.order.updateMany({
-                    where: { id: { in: activeOrders.map((o) => o.id) } },
-                    data: { status: "COMPLETED" },
+              await runDbTransaction(
+                async (tx) => {
+                  await lockTableForUpdate(tx, tbl.id);
+                  if (activeOrders.length > 0) {
+                    await tx.order.updateMany({
+                      where: { id: { in: activeOrders.map((o) => o.id) } },
+                      data: { status: "COMPLETED" },
+                    });
+                  }
+                  await tx.tableSession.updateMany({
+                    where: { table_id: tbl.id, status: "ACTIVE" },
+                    data: { status: "CLOSED", closed_at: new Date() },
                   });
-                }
-                await tx.tableSession.updateMany({
-                  where: { table_id: tbl.id, status: "ACTIVE" },
-                  data: { status: "CLOSED", closed_at: new Date() },
-                });
-                await tx.table.update({
-                  where: { id: tbl.id },
-                  data: { status: "AVAILABLE" },
-                });
-              });
+                  await tx.table.update({
+                    where: { id: tbl.id },
+                    data: { status: "AVAILABLE" },
+                  });
+                },
+                { actor: { userId: staff.sub, role: staff.role } },
+              );
             }
           } else {
             await prisma.table.update({
@@ -1425,40 +1465,46 @@ export async function recordReceiptPrintAction(input: {
 
   if (await isDatabaseReady()) {
     try {
-      const order = await prisma.order.findUnique({
-        where: { order_number: input.orderNumber },
-        include: { payment: true },
-      });
-      if (order && order.payment) {
-        const dbActor = await prisma.user.findUnique({
-          where: { id: staff.sub },
-          select: { id: true },
-        });
-        const existing = await prisma.receipt.findUnique({
-          where: { receipt_number: receiptNumber },
-        });
-        if (existing) {
-          await prisma.receipt.update({
-            where: { id: existing.id },
-            data: {
-              paper_size: input.paperSize,
-              print_count: existing.print_count + 1,
-              printed_at: new Date(),
-            },
+      await runDbTransaction(
+        async (tx) => {
+          const order = await tx.order.findUnique({
+            where: { order_number: input.orderNumber },
+            include: { payment: true },
           });
-        } else {
-          await prisma.receipt.create({
-            data: {
-              order_id: order.id,
-              payment_id: order.payment.id,
-              printed_by: dbActor?.id ?? null,
-              receipt_number: receiptNumber,
-              paper_size: input.paperSize,
-              print_count: 1,
-            },
+          if (!order || !order.payment) return;
+
+          const dbActor = await tx.user.findUnique({
+            where: { id: staff.sub },
+            select: { id: true },
           });
-        }
-      }
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; print_count: number }>>`
+            SELECT id, print_count FROM receipts WHERE receipt_number = ${receiptNumber} FOR UPDATE
+          `;
+          const existing = lockedRows[0];
+          if (existing) {
+            await tx.receipt.update({
+              where: { id: existing.id },
+              data: {
+                paper_size: input.paperSize,
+                print_count: Number(existing.print_count) + 1,
+                printed_at: new Date(),
+              },
+            });
+          } else {
+            await tx.receipt.create({
+              data: {
+                order_id: order.id,
+                payment_id: order.payment.id,
+                printed_by: dbActor?.id ?? null,
+                receipt_number: receiptNumber,
+                paper_size: input.paperSize,
+                print_count: 1,
+              },
+            });
+          }
+        },
+        { actor: { userId: staff.sub, role: staff.role } },
+      );
     } catch {
       // Ignore DB receipt metadata failure in fallback mode
     }

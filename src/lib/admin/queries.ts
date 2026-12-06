@@ -16,6 +16,7 @@ import type {
   DashboardSummary,
   DataSource,
   DetailedSalesReport,
+  FinancialChartPoint,
   PeriodKey,
   PublicStoreSettings,
   SalesPoint,
@@ -627,7 +628,7 @@ export async function listAdminTables() {
 
         const effectiveStatus: AdminTable["status"] = !r.is_active
           ? "INACTIVE"
-          : r.status === "OCCUPIED" || r.orders.length > 0
+          : r.orders.length > 0
             ? "OCCUPIED"
             : "AVAILABLE";
 
@@ -673,7 +674,7 @@ export async function listAdminTables() {
 
           const effectiveStatus: AdminTable["status"] = !r.is_active
             ? "INACTIVE"
-            : r.status === "OCCUPIED" || occupiedTableNumbers.has(r.table_number)
+            : occupiedTableNumbers.has(r.table_number)
               ? "OCCUPIED"
               : "AVAILABLE";
 
@@ -852,6 +853,39 @@ function buildDetailedReport(
       netAmount: val.net,
     }));
 
+  // Continuous Chart Series (per jam saat rentang <= 1 hari, per hari jika > 1 hari)
+  const completedInRange = inRange.filter((o) => o.status !== "CANCELLED" && o.paymentStatus === "PAID");
+  const spanDays = Math.max(1, Math.round((range.to.getTime() - range.from.getTime()) / DAY_MS));
+  const chartSeries: FinancialChartPoint[] = [];
+  if (spanDays <= 1) {
+    for (let h = 0; h < 24; h++) {
+      const bucket = completedInRange.filter((o) => o.createdAt.getHours() === h);
+      const hourLabel = `${String(h).padStart(2, "0")}.00`;
+      chartSeries.push({
+        key: hourLabel,
+        label: hourLabel,
+        ordersCount: bucket.length,
+        grossAmount: bucket.reduce((s, o) => s + o.totalAmount, 0),
+        netAmount: bucket.reduce((s, o) => s + o.subtotal, 0),
+      });
+    }
+  } else {
+    for (let d = new Date(range.from); d <= range.to; d = new Date(d.getTime() + DAY_MS)) {
+      const dayStart = startOfDay(d).getTime();
+      const dayEnd = dayStart + DAY_MS;
+      const bucket = completedInRange.filter(
+        (o) => o.createdAt.getTime() >= dayStart && o.createdAt.getTime() < dayEnd,
+      );
+      chartSeries.push({
+        key: d.toISOString().slice(0, 10),
+        label: formatDay(d),
+        ordersCount: bucket.length,
+        grossAmount: bucket.reduce((s, o) => s + o.totalAmount, 0),
+        netAmount: bucket.reduce((s, o) => s + o.subtotal, 0),
+      });
+    }
+  }
+
   // Format Payment Breakdown
   const paymentBreakdown = [...paymentMap.entries()].map(([method, val]) => ({
     method,
@@ -917,6 +951,7 @@ function buildDetailedReport(
       totalItemsSold,
     },
     dailySales,
+    chartSeries,
     paymentBreakdown,
     serviceBreakdown,
     productPerformance,

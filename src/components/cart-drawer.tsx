@@ -59,6 +59,7 @@ export function CartDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const [showOrderNotes, setShowOrderNotes] = useState(false);
   const [lastRemovedItem, setLastRemovedItem] = useState<CartItem | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [stockErrorItemId, setStockErrorItemId] = useState<string | null>(null);
   const [editingCartItem, setEditingCartItem] = useState<{
     product: Product;
     item: CartItem;
@@ -583,9 +584,15 @@ export function CartDrawer({ open, onClose }: { open: boolean; onClose: () => vo
                               <button
                                 type="button"
                                 aria-label={`Tambah ${item.name}`}
-                                disabled={atMaxStock}
-                                onClick={() => updateQuantity(item.id, 1)}
-                                className="flex size-7 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-white hover:text-primary disabled:opacity-35"
+                                onClick={() => {
+                                  if (atMaxStock) {
+                                    setStockErrorItemId(item.id);
+                                    return;
+                                  }
+                                  setStockErrorItemId(null);
+                                  updateQuantity(item.id, 1);
+                                }}
+                                className="flex size-7 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-white hover:text-primary"
                               >
                                 <Plus className="size-3.5" aria-hidden />
                               </button>
@@ -594,11 +601,11 @@ export function CartDrawer({ open, onClose }: { open: boolean; onClose: () => vo
                         </div>
                       )}
 
-                      {/* Peringatan Validasi Sisa Stok */}
-                      {atMaxStock && (
-                        <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-warning">
+                      {/* Peringatan Validasi Batas Stok tanpa menampilkan jumlah stok */}
+                      {stockErrorItemId === item.id && (
+                        <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-error">
                           <AlertCircle className="size-3 shrink-0" aria-hidden />
-                          <span>Maksimal stok tersedia tercapai ({maxStock} porsi).</span>
+                          <span>Stok tidak mencukupi. Jumlah melebihi stok yang tersedia.</span>
                         </p>
                       )}
                     </div>

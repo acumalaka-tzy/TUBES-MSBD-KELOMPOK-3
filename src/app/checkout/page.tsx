@@ -36,6 +36,8 @@ function CheckoutContent() {
     removeItem,
     clearCart,
     completeCheckout,
+    getProductCartQuantity,
+    getProductMaxStock,
     subtotal,
     totalAmount,
     itemCount,
@@ -71,6 +73,16 @@ function CheckoutContent() {
   useEffect(() => {
     void refreshStoreSettings();
   }, [refreshStoreSettings]);
+
+  // Pastikan state loading tombol tidak pernah nyangkut jika halaman dipulihkan dari cache browser (Back/bfcache)
+  useEffect(() => {
+    setIsSubmitting(false);
+    const handlePageShow = () => setIsSubmitting(false);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, []);
 
   useEffect(() => {
     if (urlTable) {
@@ -123,6 +135,24 @@ function CheckoutContent() {
     if (prod) {
       setEditingTarget({ product: prod, cartItemId: item.id });
     }
+  };
+
+  const handleUpdateCartQuantity = (id: string, delta: number) => {
+    if (delta > 0) {
+      const target = items.find((i) => i.id === id);
+      if (target) {
+        const prod = catalogProducts.find((p) => p.id === target.productId);
+        const maxStock = getProductMaxStock(target.productId, prod?.availableQty ?? target.maxStock);
+        const totalInCart = getProductCartQuantity(target.productId);
+        if (totalInCart >= maxStock) {
+          setErrorMessage(
+            `Stok "${target.name}" tidak mencukupi. Jumlah pesanan melebihi stok yang tersedia.`,
+          );
+          return;
+        }
+      }
+    }
+    updateQuantity(id, delta);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -181,31 +211,39 @@ function CheckoutContent() {
 
       const checkoutItemIds = items.map((it) => it.id);
 
-      const res = await createOrder({
-        customerName: customerName.trim(),
-        customerPhone: phoneValidation.normalized,
-        serviceType,
-        tableNumber: serviceType === "DINE_IN" ? tableNumber : undefined,
-        paymentMethod,
-        notes,
-        userId: orderedAsOtherGuest ? null : currentUser?.id,
-        idempotencyKey: idempotencyRef.current.key,
-        tableSessionToken: activeTableSessionToken,
-        cartToken,
-        checkoutItemIds,
-        items: items.map((it) => ({
-          productId: it.productId,
-          name: it.name,
-          unitPrice: it.unitPrice,
-          quantity: it.quantity,
-          itemNotes: it.itemNotes,
-          options: it.options.map((opt) => ({
-            groupName: opt.groupName,
-            optionName: opt.optionName,
-            priceAdjustment: opt.priceAdjustment,
+      const res = await Promise.race([
+        createOrder({
+          customerName: customerName.trim(),
+          customerPhone: phoneValidation.normalized,
+          serviceType,
+          tableNumber: serviceType === "DINE_IN" ? tableNumber : undefined,
+          paymentMethod,
+          notes,
+          userId: orderedAsOtherGuest ? null : currentUser?.id,
+          idempotencyKey: idempotencyRef.current.key,
+          tableSessionToken: activeTableSessionToken,
+          cartToken,
+          checkoutItemIds,
+          items: items.map((it) => ({
+            productId: it.productId,
+            name: it.name,
+            unitPrice: it.unitPrice,
+            quantity: it.quantity,
+            itemNotes: it.itemNotes,
+            options: it.options.map((opt) => ({
+              groupName: opt.groupName,
+              optionName: opt.optionName,
+              priceAdjustment: opt.priceAdjustment,
+            })),
           })),
-        })),
-      });
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("Waktu pemrosesan pesanan habis. Silakan periksa koneksi dan coba lagi.")),
+            25000,
+          ),
+        ),
+      ]);
 
       if (!res.success || !res.orderNumber) {
         const errText = res.error || "Gagal membuat pesanan. Silakan coba lagi.";
@@ -243,6 +281,7 @@ function CheckoutContent() {
       );
 
       completeCheckout(checkoutItemIds);
+      setIsSubmitting(false);
       router.push(`/orders/${res.orderNumber}${res.trackingToken ? `?token=${res.trackingToken}` : ""}`);
     } catch (err: unknown) {
       setErrorMessage(
@@ -338,7 +377,7 @@ function CheckoutContent() {
             errorMessage={errorMessage}
             onClearErrorMessage={() => setErrorMessage(null)}
             isWebOrderingOpen={storeSettings.isWebOrderingOpen}
-            onUpdateQuantity={updateQuantity}
+            onUpdateQuantity={handleUpdateCartQuantity}
             onRemoveItem={removeItem}
             onClearCart={clearCart}
             onEditItem={handleEditItem}

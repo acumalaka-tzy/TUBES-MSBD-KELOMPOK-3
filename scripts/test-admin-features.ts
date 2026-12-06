@@ -107,12 +107,12 @@ async function runAdminTests() {
   // --- 2. UJI MANAJEMEN STAF / AKUN KASIR ---
   console.log("\n--- 2. Uji Manajemen Staf & Akun Kasir ---");
   const staffList = await listAdminStaff();
-  assert(staffList.data.length >= 2, "Staf kasir bawaan ditemukan (Kasir Shift Pagi Sore & Kasir Shift Sore Malam).");
+  assert(staffList.data.length >= 2, "Staf kasir bawaan ditemukan (Kasir 1 & Kasir 2).");
 
-  const shiftPagi = staffList.data.find((s) => s.name.includes("Shift Pagi"));
-  assert(Boolean(shiftPagi), "Kasir Shift Pagi Sore ada di daftar staf.");
-  assert(shiftPagi?.role === "CASHIER", "Peran akun adalah CASHIER.");
-  assert(shiftPagi?.isActive === true, "Status akun kasir aktif.");
+  const kasir1 = staffList.data.find((s) => s.name === "Kasir 1");
+  assert(Boolean(kasir1), "Kasir 1 ada di daftar staf.");
+  assert(kasir1?.role === "CASHIER", "Peran akun adalah CASHIER.");
+  assert(kasir1?.isActive === true, "Status akun kasir aktif.");
 
   // Simulasi pembuatan akun kasir baru
   const newStaffId = memoryId("usr");
