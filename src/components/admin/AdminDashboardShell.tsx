@@ -326,8 +326,24 @@ export function AdminDashboardShell({
             </button>
 
             <div>
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-foreground">
-                Panel Administrator
+              <h2 className="text-sm sm:text-base font-bold tracking-tight text-[#0E2A2E]">
+                {activeTab === "overview"
+                  ? "Dashboard Admin"
+                  : activeTab === "catalog"
+                    ? "Katalog Menu"
+                    : activeTab === "stock"
+                        ? "Stok Porsi"
+                        : activeTab === "tables"
+                          ? "Manajemen Meja"
+                          : activeTab === "transactions"
+                            ? "Transaksi"
+                            : activeTab === "staff"
+                              ? "Staf & Akun"
+                              : activeTab === "reports"
+                                ? "Laporan Keuangan"
+                                : activeTab === "settings"
+                                  ? "Pengaturan"
+                                  : "Audit Log"}
               </h2>
             </div>
           </div>
@@ -446,107 +462,69 @@ export function AdminDashboardShell({
             </div>
           )}
 
-          {/* 4 TOP STAT METRIC CARDS (Persis Seperti di Gambar PosyMart) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            
-            {/* Card 1: Total Sales */}
+          {/* 4 TOP STAT METRIC CARDS (Minimalis seragam dengan Kasir & Chef) */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {/* Card 1: Total Penjualan (Net) */}
             <div
-              style={{ animationDelay: "0ms" }}
               onClick={() => updateUrlParams({ tab: "reports" })}
-              className="animate-fade-slide-up cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-md"
+              className="cursor-pointer rounded-xl border border-border bg-white p-5 transition-colors hover:border-[#0E2A2E]/40"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">Total Penjualan (Net)</span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <Wallet className="h-4 w-4" />
-                </div>
+              <div className="border-l-[3px] border-[#0E2A2E] pl-3.5">
+                <p className="text-xs font-medium text-muted-foreground">Total Penjualan (Net)</p>
+                <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-foreground xl:text-2xl">
+                  {formatRupiah(summary.netSales)}
+                </p>
               </div>
-              <p className="mt-2 text-xl xl:text-2xl font-black font-mono text-foreground tracking-tight">
-                {formatRupiah(summary.netSales)}
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
-                <span>↑ {summary.netSales > 0 ? "12.5%" : "0%"}</span>
-                <span className="text-muted-foreground font-normal">dari periode lalu</span>
-              </p>
             </div>
 
-            {/* Card 2: Orders */}
+            {/* Card 2: Jumlah Pesanan */}
             <div
-              style={{ animationDelay: "55ms" }}
               onClick={() => updateUrlParams({ tab: "transactions" })}
-              className="animate-fade-slide-up cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-md"
+              className="cursor-pointer rounded-xl border border-border bg-white p-5 transition-colors hover:border-[#0E2A2E]/40"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">Jumlah Pesanan</span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                  <ShoppingBag className="h-4 w-4" />
-                </div>
+              <div className="border-l-[3px] border-[#0E2A2E] pl-3.5">
+                <p className="text-xs font-medium text-muted-foreground">Jumlah Pesanan</p>
+                <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-foreground xl:text-2xl">
+                  {summary.successfulOrders}{" "}
+                  <span className="font-sans text-xs font-medium text-muted-foreground">
+                    / {summary.totalOrders} order
+                  </span>
+                </p>
               </div>
-              <p className="mt-2 text-xl xl:text-2xl font-black font-mono text-foreground tracking-tight">
-                {summary.successfulOrders}{" "}
-                <span className="text-xs font-bold text-muted-foreground font-sans">
-                  / {summary.totalOrders} order
-                </span>
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
-                <span>↑ {summary.successfulOrders > 0 ? "8.2%" : "0%"}</span>
-                <span className="text-muted-foreground font-normal">transaksi berhasil</span>
-              </p>
             </div>
 
-            {/* Card 3: Meja Aktif / Customer */}
+            {/* Card 3: Okupansi Meja Aktif */}
             <div
-              style={{ animationDelay: "110ms" }}
               onClick={() => updateUrlParams({ tab: "tables" })}
-              className="animate-fade-slide-up cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-md"
+              className="cursor-pointer rounded-xl border border-border bg-white p-5 transition-colors hover:border-[#0E2A2E]/40"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">Okupansi Meja Aktif</span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-50 text-cyan-600">
-                  <Users className="h-4 w-4" />
-                </div>
+              <div className="border-l-[3px] border-border pl-3.5">
+                <p className="text-xs font-medium text-muted-foreground">Okupansi Meja</p>
+                <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-foreground xl:text-2xl">
+                  {occupiedTables}{" "}
+                  <span className="font-sans text-xs font-medium text-muted-foreground">
+                    / {tables.length} meja terisi
+                  </span>
+                </p>
               </div>
-              <p className="mt-2 text-xl xl:text-2xl font-black font-mono text-foreground tracking-tight">
-                {occupiedTables}{" "}
-                <span className="text-xs font-bold text-muted-foreground font-sans">
-                  / {tables.length} meja terisi
-                </span>
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-cyan-700 flex items-center gap-1">
-                <span>{tables.length - occupiedTables} meja kosong</span>
-                <span className="text-muted-foreground font-normal">siap digunakan</span>
-              </p>
             </div>
 
-            {/* Card 4: Avg. Order Value (AOV) */}
+            {/* Card 4: Rata-rata Order (AOV) */}
             <div
-              style={{ animationDelay: "165ms" }}
               onClick={() => updateUrlParams({ tab: "overview" })}
-              className="animate-fade-slide-up cursor-pointer rounded-2xl border border-border bg-white p-5 shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-md"
+              className="cursor-pointer rounded-xl border border-border bg-white p-5 transition-colors hover:border-[#0E2A2E]/40"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-muted-foreground">Rata-rata Order (AOV)</span>
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <TrendingUp className="h-4 w-4" />
-                </div>
+              <div className="border-l-[3px] border-border pl-3.5">
+                <p className="text-xs font-medium text-muted-foreground">Rata-rata Order (AOV)</p>
+                <p className="mt-1.5 font-mono text-xl font-bold tracking-tight text-foreground xl:text-2xl">
+                  {formatRupiah(summary.averageOrderValue)}
+                </p>
               </div>
-              <p className="mt-2 text-xl xl:text-2xl font-black font-mono text-foreground tracking-tight">
-                {formatRupiah(summary.averageOrderValue)}
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
-                <span>↑ {summary.averageOrderValue > 0 ? "3.1%" : "0%"}</span>
-                <span className="text-muted-foreground font-normal">rata-rata per meja</span>
-              </p>
             </div>
-
           </div>
 
           {/* DYNAMIC MODULE VIEW (Berdasarkan Tab Sidebar Aktif) */}
-          <div
-            key={activeTab}
-            style={{ animationDelay: "80ms" }}
-            className="animate-fade-slide-up transition-all"
-          >
+          <div key={activeTab}>
             {activeTab === "overview" && (
               <AdminOverviewTab
                 summary={summary}

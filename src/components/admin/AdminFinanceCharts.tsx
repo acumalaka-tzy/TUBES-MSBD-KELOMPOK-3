@@ -314,7 +314,7 @@ export function RevenueTrendChart({
                           width={stats.hasTaxGap ? barWidth * 0.76 : barWidth}
                           height={netH}
                           rx={3}
-                          fill="#F16F62"
+                          fill="#0E2A2E"
                           opacity={hoveredIdx === null || isActive ? 1 : 0.45}
                           className="transition-opacity duration-150"
                         />
@@ -333,11 +333,11 @@ export function RevenueTrendChart({
               {/* LINE MODE */}
               {chartType === "LINE" && (
                 <g>
-                  <path d={areaPathNet} fill="#F16F62" fillOpacity={0.1} />
+                  <path d={areaPathNet} fill="#0E2A2E" fillOpacity={0.1} />
                   <path
                     d={linePathNet}
                     fill="none"
-                    stroke="#F16F62"
+                    stroke="#0E2A2E"
                     strokeWidth={2.5}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -353,7 +353,7 @@ export function RevenueTrendChart({
                         cx={cx}
                         cy={cy}
                         r={isActive ? 5 : 3}
-                        fill={isActive ? "#272727" : "#F16F62"}
+                        fill={isActive ? "#10B981" : "#0E2A2E"}
                         stroke="#FFFFFF"
                         strokeWidth={1.75}
                       />
@@ -587,7 +587,7 @@ export function TopMenuRevenueChart({ items }: { items: ProductPerformanceItem[]
                   className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${widthPct}%`,
-                    backgroundColor: idx === 0 ? "#F16F62" : idx === 1 ? "#F59E0B" : "#272727",
+                    backgroundColor: idx === 0 ? "#0E2A2E" : idx === 1 ? "#059669" : "#64748B",
                   }}
                 />
               </div>
