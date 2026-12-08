@@ -158,7 +158,7 @@ LEFT JOIN (
     WHERE cashier_id IS NOT NULL AND status = 'PAID'
     GROUP BY cashier_id
 ) pm ON pm.cashier_id = u.id
-WHERE u.role IN ('ADMIN', 'CASHIER');
+WHERE u.role IN ('ADMIN', 'CASHIER', 'CHEF');
 
 -- ============================================================================
 -- 2. TRIGGERS BASIS DATA (11 Triggers — Aman terhadap Prisma Transaction)
@@ -832,9 +832,9 @@ BEGIN
     DECLARE v_err_msg         VARCHAR(255);
 
     IF p_actor_id IS NOT NULL AND TRIM(p_actor_id) <> '' THEN
-        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN');
+        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN,CHEF');
     ELSEIF NULLIF(@app_current_user_id, '') IS NOT NULL THEN
-        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN');
+        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN,CHEF');
     END IF;
 
     IF p_movement_type NOT IN ('RESTOCK', 'DAMAGED_EXPIRED', 'OPNAME_CORRECTION', 'REFUND_RESTORE') THEN
@@ -993,9 +993,9 @@ BEGIN
     END;
 
     IF p_actor_id IS NOT NULL AND TRIM(p_actor_id) <> '' THEN
-        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN');
+        CALL sp_assert_actor_authorization(p_actor_id, 'ADMIN,CHEF');
     ELSEIF NULLIF(@app_current_user_id, '') IS NOT NULL THEN
-        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN');
+        CALL sp_assert_actor_authorization(@app_current_user_id, 'ADMIN,CHEF');
     END IF;
 
     SELECT COUNT(*) INTO v_table_exists FROM tables WHERE id = p_table_id;
@@ -1034,6 +1034,7 @@ DELIMITER ;
 -- Buat Roles Database
 CREATE ROLE IF NOT EXISTS 'warkop_admin_role';
 CREATE ROLE IF NOT EXISTS 'warkop_cashier_role';
+CREATE ROLE IF NOT EXISTS 'warkop_chef_role';
 CREATE ROLE IF NOT EXISTS 'warkop_customer_role';
 
 -- A. HAK AKSES ROLE ADMIN:
@@ -1074,8 +1075,8 @@ GRANT SELECT, UPDATE ON warkop_agam_db.product_stocks TO 'warkop_customer_role';
 GRANT SELECT, INSERT ON warkop_agam_db.stock_movements TO 'warkop_customer_role';
 GRANT SELECT, UPDATE ON warkop_agam_db.tables TO 'warkop_customer_role';
 GRANT SELECT, INSERT, UPDATE ON warkop_agam_db.table_sessions TO 'warkop_customer_role';
-GRANT SELECT, INSERT, UPDATE, DELETE ON warkop_agam_db.carts TO 'warkop_customer_role';
-GRANT SELECT, INSERT, UPDATE, DELETE ON warkop_agam_db.cart_items TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE, DELETE ON warkop_agam_db.shopping_carts TO 'warkop_customer_role';
+GRANT SELECT, INSERT, UPDATE, DELETE ON warkop_agam_db.shopping_cart_items TO 'warkop_customer_role';
 GRANT SELECT, INSERT, UPDATE (status) ON warkop_agam_db.orders TO 'warkop_customer_role';
 GRANT SELECT, INSERT ON warkop_agam_db.order_items TO 'warkop_customer_role';
 GRANT SELECT, INSERT ON warkop_agam_db.order_item_options TO 'warkop_customer_role';
@@ -1086,17 +1087,40 @@ GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_calculate_order_total TO 'warkop_cus
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_reserve_product_stock TO 'warkop_customer_role';
 GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_release_expired_orders TO 'warkop_customer_role';
 
--- D. BINDING AKUN KONEKSI LEAST-PRIVILEGE DATABASE (MySQL 8.0+ / TiDB)
--- Catatan: Gunakan kredensial berikut di .env (DATABASE_URL_ADMIN, DATABASE_URL_CASHIER, DATABASE_URL_CUSTOMER)
+-- D. HAK AKSES ROLE CHEF (DAPUR):
+-- Hanya diperbolehkan membaca antrean dapur & katalog, memperbarui status masak, serta menambah/menyesuaikan stok porsi
+GRANT SELECT ON warkop_agam_db.users TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.categories TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.products TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.product_option_groups TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.product_option_items TO 'warkop_chef_role';
+GRANT SELECT, UPDATE ON warkop_agam_db.product_stocks TO 'warkop_chef_role';
+GRANT SELECT, INSERT ON warkop_agam_db.stock_movements TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.tables TO 'warkop_chef_role';
+GRANT SELECT, UPDATE (status) ON warkop_agam_db.orders TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.order_items TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.order_item_options TO 'warkop_chef_role';
+GRANT INSERT ON warkop_agam_db.audit_logs TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.vw_active_kitchen_queue TO 'warkop_chef_role';
+GRANT SELECT ON warkop_agam_db.vw_menu_availability TO 'warkop_chef_role';
+GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_assert_actor_authorization TO 'warkop_chef_role';
+GRANT EXECUTE ON PROCEDURE warkop_agam_db.sp_adjust_product_stock TO 'warkop_chef_role';
+GRANT EXECUTE ON FUNCTION warkop_agam_db.fn_get_product_available_stock TO 'warkop_chef_role';
+
+-- E. BINDING AKUN KONEKSI LEAST-PRIVILEGE DATABASE (MySQL 8.0+ / TiDB)
+-- Catatan: Gunakan kredensial berikut di .env (DATABASE_URL_ADMIN, DATABASE_URL_CASHIER, DATABASE_URL_CHEF, DATABASE_URL_CUSTOMER)
 -- agar koneksi aplikasi menggunakan akun DBMS dengan hak akses terpisah sesuai role.
 CREATE USER IF NOT EXISTS 'warkop_admin_app'@'%' IDENTIFIED BY 'WarkopAdmin#2026';
 CREATE USER IF NOT EXISTS 'warkop_cashier_app'@'%' IDENTIFIED BY 'WarkopCashier#2026';
+CREATE USER IF NOT EXISTS 'warkop_chef_app'@'%' IDENTIFIED BY 'WarkopChef#2026';
 CREATE USER IF NOT EXISTS 'warkop_customer_app'@'%' IDENTIFIED BY 'WarkopCustomer#2026';
 
 GRANT 'warkop_admin_role' TO 'warkop_admin_app'@'%';
 GRANT 'warkop_cashier_role' TO 'warkop_cashier_app'@'%';
+GRANT 'warkop_chef_role' TO 'warkop_chef_app'@'%';
 GRANT 'warkop_customer_role' TO 'warkop_customer_app'@'%';
 
 SET DEFAULT ROLE ALL TO 'warkop_admin_app'@'%';
 SET DEFAULT ROLE ALL TO 'warkop_cashier_app'@'%';
+SET DEFAULT ROLE ALL TO 'warkop_chef_app'@'%';
 SET DEFAULT ROLE ALL TO 'warkop_customer_app'@'%';
