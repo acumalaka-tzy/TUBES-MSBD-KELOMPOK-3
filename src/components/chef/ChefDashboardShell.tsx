@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   BellRing,
   Boxes,
-  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -20,6 +19,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import {
+  DatePeriodFilter,
+  createTodayPeriod,
+  matchesDatePeriod,
+  type DatePeriodValue,
+} from "@/components/ui/DatePeriodFilter";
 import { logoutAction } from "@/app/actions/auth";
 import { getChefDashboardData, updateOrderStatusChefAction } from "@/app/actions/chef";
 import { BrandLogo } from "@/components/brand-logo";
@@ -43,15 +48,6 @@ interface ChefDashboardShellProps {
 type QueueFilter = "ALL" | "CONFIRMED" | "PREPARING" | "READY";
 
 const MAX_VISIBLE_ITEMS = 4;
-
-function formatTodayDate(): string {
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date());
-}
 
 function formatDuration(startIso: string, nowMs: number): string {
   const diffSec = Math.max(0, Math.floor((nowMs - new Date(startIso).getTime()) / 1000));
@@ -78,6 +74,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
   const [data, setData] = useState<ChefDashboardPayload>(initialData);
   const [activeTab, setActiveTab] = useState<ChefTabKey>("dashboard");
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("ALL");
+  const [period, setPeriod] = useState<DatePeriodValue>(() => createTodayPeriod());
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [audioEnabled, setAudioEnabled] = useState(true);
@@ -187,12 +184,18 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
     });
   };
 
-  const { orders, productionHistory, products, categories, stockMovements, metrics } = data;
+  const { orders, productionHistory, products, categories, stockMovements } = data;
 
   // Prioritaskan pesanan lama yang belum diproses di atas (ascending createdAt)
-  const sortedOrders = [...orders].sort(
-    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-  );
+  const sortedOrders = [...orders]
+    .filter((o) => matchesDatePeriod(o.createdAt, period))
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+  const periodMetrics = {
+    newOrdersCount: sortedOrders.filter((o) => o.status === "CONFIRMED").length,
+    preparingCount: sortedOrders.filter((o) => o.status === "PREPARING").length,
+    readyCount: sortedOrders.filter((o) => o.status === "READY").length,
+  };
 
   const filteredQueueOrders = sortedOrders.filter((o) => {
     if (queueFilter !== "ALL" && o.status !== queueFilter) return false;
@@ -217,8 +220,8 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
       key: "queue",
       label: "Antrean Pesanan",
       icon: BellRing,
-      badge: metrics.newOrdersCount + metrics.preparingCount > 0
-        ? metrics.newOrdersCount + metrics.preparingCount
+      badge: periodMetrics.newOrdersCount + periodMetrics.preparingCount > 0
+        ? periodMetrics.newOrdersCount + periodMetrics.preparingCount
         : undefined,
     },
     { key: "stock", label: "Manajemen Stok Menu", icon: Boxes },
@@ -548,10 +551,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                 <h1 className="text-2xl font-bold tracking-tight text-[#0E2A2E]">
                   Dashboard Dapur
                 </h1>
-                <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-white px-3.5 py-2 text-xs font-medium text-foreground">
-                  <Calendar className="h-4 w-4 text-muted-foreground" />
-                  <span>{formatTodayDate()}</span>
-                </div>
+                <DatePeriodFilter value={period} onChange={setPeriod} />
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -566,7 +566,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   <div className="border-l-[3px] border-amber-500 pl-3.5">
                     <p className="text-xs font-medium text-muted-foreground">Pesanan Baru</p>
                     <p className="mt-1.5 font-mono text-2xl font-bold text-foreground">
-                      {metrics.newOrdersCount}
+                      {periodMetrics.newOrdersCount}
                     </p>
                   </div>
                 </button>
@@ -582,7 +582,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   <div className="border-l-[3px] border-[#0E2A2E] pl-3.5">
                     <p className="text-xs font-medium text-muted-foreground">Sedang Diproses</p>
                     <p className="mt-1.5 font-mono text-2xl font-bold text-foreground">
-                      {metrics.preparingCount}
+                      {periodMetrics.preparingCount}
                     </p>
                   </div>
                 </button>
@@ -598,7 +598,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   <div className="border-l-[3px] border-emerald-600 pl-3.5">
                     <p className="text-xs font-medium text-muted-foreground">Siap Saji</p>
                     <p className="mt-1.5 font-mono text-2xl font-bold text-foreground">
-                      {metrics.readyCount}
+                      {periodMetrics.readyCount}
                     </p>
                   </div>
                 </button>
@@ -642,10 +642,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                 <h1 className="text-2xl font-bold tracking-tight text-[#0E2A2E]">
                   Antrean Pesanan
                 </h1>
-                <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-white px-3.5 py-2 text-xs font-medium text-foreground">
-                  <Calendar className="h-4 w-4 text-muted-foreground" />
-                  <span>{formatTodayDate()}</span>
-                </div>
+                <DatePeriodFilter value={period} onChange={setPeriod} />
               </div>
 
               {/* B. Ringkasan 4 Angka */}
@@ -662,7 +659,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   <div className="border-l-[3px] border-amber-500 pl-3">
                     <p className="text-xs font-medium text-muted-foreground">Pesanan Baru</p>
                     <p className="mt-1 font-mono text-2xl font-bold text-foreground">
-                      {metrics.newOrdersCount}
+                      {periodMetrics.newOrdersCount}
                     </p>
                   </div>
                 </div>
@@ -670,7 +667,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   <div className="border-l-[3px] border-[#0E2A2E] pl-3">
                     <p className="text-xs font-medium text-muted-foreground">Sedang Diproses</p>
                     <p className="mt-1 font-mono text-2xl font-bold text-foreground">
-                      {metrics.preparingCount}
+                      {periodMetrics.preparingCount}
                     </p>
                   </div>
                 </div>
@@ -678,7 +675,7 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   <div className="border-l-[3px] border-emerald-600 pl-3">
                     <p className="text-xs font-medium text-muted-foreground">Siap Saji</p>
                     <p className="mt-1 font-mono text-2xl font-bold text-foreground">
-                      {metrics.readyCount}
+                      {periodMetrics.readyCount}
                     </p>
                   </div>
                 </div>
@@ -690,9 +687,9 @@ export function ChefDashboardShell({ chefUser, initialData }: ChefDashboardShell
                   {(
                     [
                       { key: "ALL", label: `Semua (${sortedOrders.length})` },
-                      { key: "CONFIRMED", label: `Baru (${metrics.newOrdersCount})` },
-                      { key: "PREPARING", label: `Diproses (${metrics.preparingCount})` },
-                      { key: "READY", label: `Siap Saji (${metrics.readyCount})` },
+                      { key: "CONFIRMED", label: `Baru (${periodMetrics.newOrdersCount})` },
+                      { key: "PREPARING", label: `Diproses (${periodMetrics.preparingCount})` },
+                      { key: "READY", label: `Siap Saji (${periodMetrics.readyCount})` },
                     ] as const
                   ).map((tab) => (
                     <button

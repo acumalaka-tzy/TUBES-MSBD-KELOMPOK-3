@@ -1,23 +1,20 @@
 "use client";
 
-import React from "react";
-import { Calendar } from "lucide-react";
+import React, { useState } from "react";
 import { formatRupiah } from "@/lib/utils";
 import type { CashierDashboardPayload, CashierTabKey } from "@/lib/cashier/types";
+import {
+  DatePeriodFilter,
+  createTodayPeriod,
+  getTodayDateStr,
+  matchesDatePeriod,
+  type DatePeriodValue,
+} from "@/components/ui/DatePeriodFilter";
 
 interface CashierOverviewTabProps {
   data: CashierDashboardPayload;
   cashierId: string;
   onNavigateTab: (tab: CashierTabKey) => void;
-}
-
-function formatTodayDate(): string {
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date());
 }
 
 function formatTransactionTime(iso: string): string {
@@ -43,11 +40,9 @@ export function CashierOverviewTab({
   cashierId,
   onNavigateTab,
 }: CashierOverviewTabProps) {
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const [period, setPeriod] = useState<DatePeriodValue>(() => createTodayPeriod());
 
-  // Filter transaksi pribadi Kasir berdasarkan tanggal kalender hari ini dan waktu pembayaran berhasil (paid_at).
+  // Filter transaksi pribadi Kasir berdasarkan periode tanggal/bulan yang dipilih dan waktu pembayaran berhasil (paid_at).
   // Pesanan yang belum dibayar atau pesanan QR Customer tanpa kasir (cashierId null) tidak dihitung.
   const cashierPaidToday = data.orders
     .filter((o) => {
@@ -55,8 +50,7 @@ export function CashierOverviewTab({
       if (o.payment.status !== "PAID" || !o.payment.paidAt) return false;
       if (o.payment.cashierId !== cashierId) return false;
 
-      const paidDate = new Date(o.payment.paidAt);
-      return paidDate >= startOfToday && paidDate <= endOfToday;
+      return matchesDatePeriod(o.payment.paidAt, period);
     })
     .sort((a, b) => {
       const timeA = a.payment.paidAt ? new Date(a.payment.paidAt).getTime() : 0;
@@ -79,6 +73,15 @@ export function CashierOverviewTab({
 
   const recentTransactions = cashierPaidToday.slice(0, 6);
 
+  const summaryHeading =
+    period.mode === "all"
+      ? "Ringkasan Semua Periode"
+      : period.mode === "month"
+        ? "Ringkasan Bulanan"
+        : period.dateStr === getTodayDateStr()
+          ? "Ringkasan Hari Ini"
+          : "Ringkasan Harian";
+
   return (
     <div className="space-y-8 py-1">
       {/* 1. Header Minimalis */}
@@ -88,20 +91,17 @@ export function CashierOverviewTab({
             Dashboard Kasir
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Ringkasan operasional dan transaksi hari ini.
+            Ringkasan operasional dan transaksi sesuai periode terpilih.
           </p>
         </div>
 
-        <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-white px-3.5 py-2 text-xs font-medium text-foreground">
-          <Calendar className="h-4 w-4 text-muted-foreground" aria-hidden />
-          <span>{formatTodayDate()}</span>
-        </div>
+        <DatePeriodFilter value={period} onChange={setPeriod} />
       </header>
 
-      {/* 2. Ringkasan Hari Ini */}
+      {/* 2. Ringkasan Periode */}
       <section aria-labelledby="ringkasan-hari-ini" className="space-y-3.5">
         <h2 id="ringkasan-hari-ini" className="text-sm font-semibold text-foreground">
-          Ringkasan Hari Ini
+          {summaryHeading}
         </h2>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

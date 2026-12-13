@@ -25,6 +25,7 @@ const RETRYABLE_DISTRIBUTED_ERROR_CODES = new Set([
 ]);
 
 export interface DistributedTransactionOptions {
+  client?: PrismaClient;
   maxRetries?: number;
   initialBackoffMs?: number;
   maxBackoffMs?: number;
@@ -114,6 +115,7 @@ export async function withDistributedTransaction<T>(
   options: DistributedTransactionOptions = {}
 ): Promise<T> {
   const {
+    client = prisma,
     maxRetries = 4,
     initialBackoffMs = 50,
     maxBackoffMs = 600,
@@ -133,7 +135,7 @@ export async function withDistributedTransaction<T>(
   while (attempt <= maxRetries) {
     try {
       return await withTimeout(
-        prisma.$transaction(
+        client.$transaction(
           async (tx) => {
             return await action(tx);
           },

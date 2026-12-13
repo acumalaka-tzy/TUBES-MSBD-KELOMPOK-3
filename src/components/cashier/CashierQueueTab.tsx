@@ -2,12 +2,17 @@
 
 import React, { useState, useTransition } from "react";
 import {
-  Calendar,
   ChevronDown,
   ChevronUp,
   Search,
   X,
 } from "lucide-react";
+import {
+  DatePeriodFilter,
+  createTodayPeriod,
+  matchesDatePeriod,
+  type DatePeriodValue,
+} from "@/components/ui/DatePeriodFilter";
 import type { CashierOrder, QueueFilterKey } from "@/lib/cashier/types";
 import { updateOrderStatusCashierAction } from "@/app/actions/cashier";
 import { checkMidtransStatusAction } from "@/actions/payments";
@@ -27,15 +32,6 @@ const MAX_VISIBLE_ITEMS = 4;
 function formatRupiah(amount: number | null | undefined): string {
   const val = typeof amount === "number" && !Number.isNaN(amount) && Number.isFinite(amount) ? amount : 0;
   return `Rp ${Math.round(val).toLocaleString("id-ID")}`;
-}
-
-function formatTodayDate(): string {
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date());
 }
 
 function formatOrderTime(iso: string): string {
@@ -133,6 +129,7 @@ export function CashierQueueTab({
 }: CashierQueueTabProps) {
   const [activeFilter, setActiveFilter] = useState<QueueFilterKey>("all");
   const [sourceFilter, setSourceFilter] = useState<"ALL" | "WEB" | "POS">("ALL");
+  const [period, setPeriod] = useState<DatePeriodValue>(() => createTodayPeriod());
   const [localSearch, setLocalSearch] = useState<string>("");
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
   const [detailOrder, setDetailOrder] = useState<CashierOrder | null>(null);
@@ -143,28 +140,27 @@ export function CashierQueueTab({
 
   const effectiveQuery = (localSearch || searchQuery).trim().toLowerCase();
 
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+  const periodOrders = orders.filter((o) => matchesDatePeriod(o.createdAt, period));
 
-  // Hitung ringkasan & jumlah per filter sesuai database
-  const waitingPaymentCount = orders.filter(
+  // Hitung ringkasan & jumlah per filter sesuai periode terpilih
+  const waitingPaymentCount = periodOrders.filter(
     (o) =>
       o.status !== "COMPLETED" &&
       o.status !== "CANCELLED" &&
       (o.status === "PENDING" || o.payment.status === "UNPAID"),
   ).length;
-  const processingCount = orders.filter(
+  const processingCount = periodOrders.filter(
     (o) => (o.status === "CONFIRMED" || o.status === "PREPARING") && o.payment.status === "PAID",
   ).length;
-  const readyCount = orders.filter((o) => o.status === "READY").length;
-  const doneCount = orders.filter(
+  const readyCount = periodOrders.filter((o) => o.status === "READY").length;
+  const doneCount = periodOrders.filter(
     (o) => o.status === "COMPLETED" || o.status === "CANCELLED",
   ).length;
-  const completedTodayCount = orders.filter(
-    (o) => o.status === "COMPLETED" && new Date(o.createdAt) >= startOfToday,
+  const completedTodayCount = periodOrders.filter(
+    (o) => o.status === "COMPLETED",
   ).length;
 
-  const filteredOrders = orders
+  const filteredOrders = periodOrders
     .filter((o) => {
       if (sourceFilter !== "ALL" && o.source !== sourceFilter) return false;
 
@@ -281,7 +277,7 @@ export function CashierQueueTab({
   };
 
   const filterTabs: { key: QueueFilterKey; label: string; count: number }[] = [
-    { key: "all", label: "Semua", count: orders.length },
+    { key: "all", label: "Semua", count: periodOrders.length },
     { key: "action", label: "Menunggu Bayar", count: waitingPaymentCount },
     { key: "preparing", label: "Diproses", count: processingCount },
     { key: "ready", label: "Siap Disajikan", count: readyCount },
@@ -295,10 +291,7 @@ export function CashierQueueTab({
         <h1 className="text-2xl font-bold tracking-tight text-[#0E2A2E]">
           Antrean Kasir
         </h1>
-        <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-white px-3.5 py-2 text-xs font-medium text-foreground">
-          <Calendar className="h-4 w-4 text-muted-foreground" />
-          <span>{formatTodayDate()}</span>
-        </div>
+        <DatePeriodFilter value={period} onChange={setPeriod} />
       </div>
 
       {/* 2. Ringkasan Pesanan Horizontal */}

@@ -19,6 +19,8 @@ export function getRoleScopedDatabaseUrl(role: UserRole): string {
       return process.env.DATABASE_URL_ADMIN || defaultUrl;
     case "CASHIER":
       return process.env.DATABASE_URL_CASHIER || defaultUrl;
+    case "CHEF":
+      return process.env.DATABASE_URL_CHEF || defaultUrl;
     case "CUSTOMER":
     default:
       return process.env.DATABASE_URL_CUSTOMER || defaultUrl;

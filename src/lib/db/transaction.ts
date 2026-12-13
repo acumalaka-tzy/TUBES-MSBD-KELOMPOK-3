@@ -1,4 +1,6 @@
 import { Prisma } from "@prisma/client";
+import type { UserRole } from "@/lib/auth/jwt";
+import { getRoleScopedPrisma } from "@/lib/db/db-access";
 import { getMemoryStore, memoryId } from "@/lib/admin/memory-store";
 import type { AuditLogInput } from "@/lib/admin/audit";
 import { withDistributedTransaction } from "@/lib/db/distributed";
@@ -65,6 +67,12 @@ export async function runDbTransaction<T>(
     operationName = "WarkopAcidTx",
   } = options;
 
+  const validRoles: UserRole[] = ["ADMIN", "CASHIER", "CHEF", "CUSTOMER"];
+  const actorRole = actor?.role && validRoles.includes(actor.role as UserRole)
+    ? (actor.role as UserRole)
+    : undefined;
+  const scopedClient = actorRole ? getRoleScopedPrisma(actorRole) : undefined;
+
   return withDistributedTransaction(
     async (tx) => {
       if (actor) {
@@ -73,6 +81,7 @@ export async function runDbTransaction<T>(
       return await fn(tx);
     },
     {
+      client: scopedClient,
       maxWait,
       timeout,
       isolationLevel,
