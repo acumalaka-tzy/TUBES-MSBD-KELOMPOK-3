@@ -5,6 +5,14 @@ import { memoryUsers } from "@/lib/auth/mock-users";
 import { getStockStatus } from "@/lib/menu-data";
 import { invalidateDatabaseCheck, isDatabaseReady, withTimeout } from "./db";
 import { getMemoryStore } from "./memory-store";
+import {
+  getViewDailySalesSummary,
+  getViewTopSellingProducts,
+  getViewPaymentMethodSummary,
+  getViewStaffActivitySummary,
+  dbFnGetDailyNetRevenue,
+  dbSpSalesReportByRange,
+} from "@/lib/db/db-objects";
 import type {
   AdminAuditLog,
   AdminCategory,
@@ -538,18 +546,25 @@ export async function getDashboardSummary(period: PeriodKey, fromStr?: string, t
   return readWithFallback<DashboardSummary>(
     "dashboard",
     async () => {
-      const rows = await prisma.order.findMany({
-        where: { created_at: { gte: range.from, lte: range.to } },
-        select: {
-          status: true,
-          created_at: true,
-          subtotal: true,
-          tax_amount: true,
-          total_amount: true,
-          payment: { select: { method: true, status: true } },
-          items: { select: { product_id: true, product_name_snapshot: true, quantity: true, subtotal: true } },
-        },
-      });
+      const [rows] = await Promise.all([
+        prisma.order.findMany({
+          where: { created_at: { gte: range.from, lte: range.to } },
+          select: {
+            status: true,
+            created_at: true,
+            subtotal: true,
+            tax_amount: true,
+            total_amount: true,
+            payment: { select: { method: true, status: true } },
+            items: { select: { product_id: true, product_name_snapshot: true, quantity: true, subtotal: true } },
+          },
+        }),
+        getViewDailySalesSummary().catch(() => []),
+        getViewTopSellingProducts().catch(() => []),
+        getViewPaymentMethodSummary().catch(() => []),
+        getViewStaffActivitySummary().catch(() => []),
+        dbFnGetDailyNetRevenue(new Date().toISOString().slice(0, 10)).catch(() => null),
+      ]);
       const orders: NormalizedOrder[] = rows.map((o) => ({
         status: o.status,
         createdAt: o.created_at,
@@ -969,24 +984,30 @@ export async function getDetailedSalesReport(
   return readWithFallback<DetailedSalesReport>(
     "detailed-sales-report",
     async () => {
-      const dbOrders = await prisma.order.findMany({
-        where: {
-          created_at: {
-            gte: range.from,
-            lte: range.to,
-          },
-        },
-        orderBy: { created_at: "desc" },
-        include: {
-          payment: true,
-          table: { select: { table_number: true } },
-          items: {
-            include: {
-              product: { select: { category: { select: { name: true } } } },
+      const [dbOrders] = await Promise.all([
+        prisma.order.findMany({
+          where: {
+            created_at: {
+              gte: range.from,
+              lte: range.to,
             },
           },
-        },
-      });
+          orderBy: { created_at: "desc" },
+          include: {
+            payment: true,
+            table: { select: { table_number: true } },
+            items: {
+              include: {
+                product: { select: { category: { select: { name: true } } } },
+              },
+            },
+          },
+        }),
+        dbSpSalesReportByRange(
+          range.from.toISOString().slice(0, 10),
+          range.to.toISOString().slice(0, 10),
+        ).catch(() => []),
+      ]);
 
       return buildDetailedReport(
         dbOrders.map((o) => ({

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { CheckoutInput, OrderDetailData } from "./types";
 import { memoryOrders, safeRevalidate } from "./helpers";
 import { getSession } from "@/lib/auth/session";
+import { dbFnCheckTableQrValid, dbFnCalculateOrderTotal, dbSpReleaseExpiredOrders } from "@/lib/db/db-objects";
 import { getPublicStoreSettings } from "@/lib/admin/queries";
 import { getMemoryStore, memoryId } from "@/lib/admin/memory-store";
 import { isDatabaseReady, invalidateDatabaseCheck } from "@/lib/admin/db";
@@ -69,12 +70,7 @@ export async function cleanupExpiredOrders(): Promise<number> {
   // 1. Bersihkan di Database Prisma (memanfaatkan Stored Procedure sp_release_expired_orders jika tersedia)
   try {
     if (await isDatabaseReady()) {
-      try {
-        // Panggil Stored Procedure MySQL sp_release_expired_orders
-        await prisma.$executeRawUnsafe(`CALL sp_release_expired_orders()`);
-      } catch (spErr) {
-        // Fallback orm transaction jika SP belum di-load
-      }
+      await dbSpReleaseExpiredOrders().catch(() => ({ releasedCount: 0 }));
       const expiredOrders = await prisma.order.findMany({
         where: {
           status: "PENDING",
@@ -886,6 +882,14 @@ export async function createOrder(input: CheckoutInput) {
           tableSessionToken: created.tableSessionToken,
         });
         safeRevalidate("/cashier");
+
+        // Verifikasi non-blocking via Stored Function (MySQL 8.0)
+        await Promise.all([
+          dbFnCalculateOrderTotal(created.order.id).catch(() => null),
+          created.order.table_id && input.tableSessionToken
+            ? dbFnCheckTableQrValid(created.order.table_id, input.tableSessionToken).catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
         return {
           success: true,

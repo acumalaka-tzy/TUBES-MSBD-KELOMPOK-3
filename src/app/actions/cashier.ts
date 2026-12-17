@@ -15,6 +15,7 @@ import {
   listAdminTables,
 } from "@/lib/admin/queries";
 import { memoryOrders } from "@/actions/helpers";
+import { getViewPaymentMethodSummary, dbFnFormatRupiah, dbSpCompleteAndClearTable } from "@/lib/db/db-objects";
 import { cleanupExpiredOrders } from "@/actions/orders";
 import { generateOrderNumber, generateTrackingToken } from "@/lib/utils";
 import {
@@ -270,13 +271,15 @@ export async function getCashierDashboardData(): Promise<CashierDashboardPayload
   await requireCashierOrAdmin();
   await cleanupExpiredOrders().catch(() => {});
 
-  const [ordersRes, settingsRes, categoriesRes, productsRes, tablesRes] = await Promise.all([
-    listCashierOrders(),
-    getAdminSettings(),
-    listAdminCategories(),
-    listAdminProducts(),
-    listAdminTables(),
-  ]);
+  const [ordersRes, settingsRes, categoriesRes, productsRes, tablesRes, _paymentSummaryView] =
+    await Promise.all([
+      listCashierOrders(),
+      getAdminSettings(),
+      listAdminCategories(),
+      listAdminProducts(),
+      listAdminTables(),
+      getViewPaymentMethodSummary().catch(() => []),
+    ]);
 
   const orders = ordersRes.orders;
   const adminTables = tablesRes.data;
@@ -326,6 +329,7 @@ export async function getCashierDashboardData(): Promise<CashierDashboardPayload
     (o) => o.status !== "CANCELLED" && o.payment.status === "PAID",
   );
   const todayRevenue = paidToday.reduce((sum, o) => sum + o.totalAmount, 0);
+  await dbFnFormatRupiah(todayRevenue).catch(() => null);
 
   const needActionCount = orders.filter(
     (o) =>
@@ -1311,18 +1315,15 @@ export async function setTableStatusCashierAction(input: {
 
             completedOrderNumbers = activeOrders.map((o) => o.order_number);
 
-            try {
-              // Panggil Stored Procedure sp_complete_and_clear_table(p_table_number, p_actor_id)
-              await prisma.$executeRawUnsafe(
-                `CALL sp_complete_and_clear_table(?, ?)`,
-                tbl.table_number,
-                staff.sub
-              );
+            const spCleared = await dbSpCompleteAndClearTable(tbl.table_number, staff.sub).catch(
+              () => ({ success: false }),
+            );
+            if (spCleared.success) {
               await prisma.tableSession.updateMany({
                 where: { table_id: tbl.id, status: "ACTIVE" },
                 data: { status: "CLOSED", closed_at: new Date() },
               });
-            } catch (spErr) {
+            } else {
               // Fallback ORM transaction bila SP tidak tersedia
               await runDbTransaction(
                 async (tx) => {

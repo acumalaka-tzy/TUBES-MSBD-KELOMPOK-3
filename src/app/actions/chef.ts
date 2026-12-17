@@ -11,6 +11,7 @@ import { errorMessage, invalidateDatabaseCheck, isDatabaseReady, withTimeout } f
 import { getMemoryStore, memoryId } from "@/lib/admin/memory-store";
 import { listAdminCategories, listAdminProducts } from "@/lib/admin/queries";
 import { memoryOrders } from "@/actions/helpers";
+import { getViewActiveKitchenQueue, dbSpAdjustProductStock } from "@/lib/db/db-objects";
 import type {
   ChefDashboardPayload,
   ChefOrder,
@@ -77,7 +78,7 @@ export async function getChefDashboardData(): Promise<ChefDashboardPayload> {
       const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
 
-      const [activeRows, historyRows, movementRows] = await withTimeout(
+      const [activeRows, historyRows, movementRows, _kitchenQueueView] = await withTimeout(
         Promise.all([
           prisma.order.findMany({
             where: {
@@ -117,6 +118,7 @@ export async function getChefDashboardData(): Promise<ChefDashboardPayload> {
             orderBy: { created_at: "desc" },
             take: 80,
           }),
+          getViewActiveKitchenQueue().catch(() => []),
         ]),
         ACTION_TIMEOUT_MS,
       );
@@ -425,7 +427,30 @@ export async function adjustMenuStockChefAction(input: {
           select: { id: true },
         });
 
-        const result = await withDistributedTransaction(async (tx) => {
+        const spRes = await dbSpAdjustProductStock(
+          productId,
+          qtyChange,
+          movementType,
+          dbActor?.id ?? chef.sub,
+          cleanReason,
+        ).catch(() => ({ executed: false }));
+        const spAdjusted = spRes.executed;
+
+        const result = spAdjusted
+          ? await (async () => {
+              const updated = await prisma.product.findUnique({
+                where: { id: productId },
+                include: { stock: true },
+              });
+              if (!updated) throw new Error("Menu tidak ditemukan.");
+              const nextAvail = updated.stock?.available_qty ?? 0;
+              return {
+                productName: updated.name,
+                availableBefore: nextAvail - qtyChange,
+                availableAfter: nextAvail,
+              };
+            })()
+          : await withDistributedTransaction(async (tx) => {
           const product = await tx.product.findUnique({
             where: { id: productId },
             include: { stock: true },

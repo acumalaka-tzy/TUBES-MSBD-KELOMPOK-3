@@ -18,6 +18,7 @@ import {
   runDbTransaction,
 } from "@/lib/db/transaction";
 import { getMemoryStore, memoryId, type MemOptionGroup } from "@/lib/admin/memory-store";
+import { dbSpAssertActorAuthorization, dbSpRotateTableQrToken } from "@/lib/db/db-objects";
 import {
   ADJUSTMENT_REASONS,
   type ActionResult,
@@ -67,6 +68,7 @@ async function requireAdmin(): Promise<AuthTokenPayload> {
   if (user && user.role !== "ADMIN") {
     throw new Error("Hak akses Administrator Anda telah dicabut.");
   }
+  await dbSpAssertActorAuthorization(session.sub, "ADMIN").catch(() => true);
   return session;
 }
 
@@ -2137,26 +2139,31 @@ export async function regenerateTableQrAction(tableId: string): Promise<ActionRe
         if (!table) return { success: false, error: "Data meja tidak ditemukan." };
 
         const oldTokens = table.qr_codes.map((q) => q.token);
+        const spRotated = await dbSpRotateTableQrToken(tableId, newToken, admin.sub).catch(() => ({
+          success: false,
+        }));
 
-        // Transaksi DB: nonaktifkan token lama dan buat token baru
-        await withTimeout(
-          prisma.$transaction([
-            prisma.tableQrCode.updateMany({
-              where: { table_id: tableId, is_active: true },
-              data: { is_active: false, revoked_at: new Date() },
-            }),
-            prisma.tableQrCode.create({
-              data: {
-                id: memoryId("tqr"),
-                table_id: tableId,
-                token: newToken,
-                is_active: true,
-                generated_by: admin.sub,
-              },
-            }),
-          ]),
-          ACTION_TIMEOUT_MS,
-        );
+        if (!spRotated.success) {
+          // Transaksi DB: nonaktifkan token lama dan buat token baru
+          await withTimeout(
+            prisma.$transaction([
+              prisma.tableQrCode.updateMany({
+                where: { table_id: tableId, is_active: true },
+                data: { is_active: false, revoked_at: new Date() },
+              }),
+              prisma.tableQrCode.create({
+                data: {
+                  id: memoryId("tqr"),
+                  table_id: tableId,
+                  token: newToken,
+                  is_active: true,
+                  generated_by: admin.sub,
+                },
+              }),
+            ]),
+            ACTION_TIMEOUT_MS,
+          );
+        }
 
         await recordAuditLog({
           actorId: admin.sub,

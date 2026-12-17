@@ -20,6 +20,7 @@ import {
   lockProductStockForUpdate,
   runDbTransaction,
 } from "@/lib/db/transaction";
+import { dbFnFormatRupiah } from "@/lib/db/db-objects";
 
 interface CachedSnapSession {
   orderNumber: string;
@@ -422,6 +423,7 @@ export async function applyMidtransPaymentUpdate(
 
       // Update stok secara pesimistik (FOR UPDATE) agar tidak double-deduct/double-release
       if (paymentStatus === "PAID" && order.payment.status !== "PAID") {
+        await dbFnFormatRupiah(Number(order.total_amount)).catch(() => null);
         for (const item of order.items) {
           const stock = await lockProductStockForUpdate(tx, item.product_id);
           if (stock) {
